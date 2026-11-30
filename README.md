@@ -120,7 +120,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 
 Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix*) dari:
 
-- **[halah-netacrot / NetAcad Pokoe Jos](https://github.com/Ottomskuy/halah-netacrot)** — Basis kode versi ini, termasuk fitur *Auto-Click*, *Solve All*, *Module Walker*, dan *Stealth Mode*. Terima kasih kepada **Ottomskuy**.
+
 - **[NetAcad Genius](https://ko-fi.com/adam_walker)** (`v1.5.0`) — Basis kode utama (*Native Solver*, *AI Assistant*, *Visual Extractor*, *Floating AI Toaster*, dan antarmuka *Popup*). Terima kasih kepada pembuat aslinya (**Adam Walker**).
 - **MeowCad** — Basis arsitektur *native solver* awal berbasis `components.json` dan traversal Shadow DOM (`meowcad-*`) yang menjadi fondasi deteksi kuis modul.
 
