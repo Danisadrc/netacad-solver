@@ -1,4 +1,4 @@
-# NetAcad Solver `v1.0.5`
+# NetAcad Solver `v1.0.6`
 
 > Chrome Extension (**Manifest V3**) untuk membantu mengerjakan kuis latihan modul hingga Checkpoint & Final Exam di **Cisco Networking Academy** (`*.netacad.com` & `*.netacad.net`).
 
@@ -90,7 +90,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 ## Struktur Proyek
 
 ```text
-├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.5)
+├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.6)
 ├── background/
 │   └── background.js             # Service Worker: client API AI & interceptor components.json
 ├── content/
@@ -126,10 +126,11 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 - **MeowCad** — Basis arsitektur *native solver* awal berbasis `components.json` dan traversal Shadow DOM (`meowcad-*`) yang menjadi fondasi deteksi kuis modul.
 
 ### Perubahan pada Versi Ini (NetAcad Solver)
-- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.5` dan ikon baru.
+- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.6` dan ikon baru.
 - **Logika solver & Module Walker tetap sama dengan versi asli**, dengan satu perbaikan khusus: tab Step 1/2/3 (`tabs__nav-item-btn-inner`) sekarang diklik otomatis sampai semua step `is-visited`.
 - **Fix v1.0.4:** klik tab diarahkan ke label `.tabs__nav-item-btn-inner` (bukan hanya `<button>`), menunggu `is-visited` benar-benar muncul, dan mengulang lintas render Lit sampai semua step beres.
 - **v1.0.5:** menambah log diagnostik (`NetAcad Solver v1.0.5: ...`) untuk memastikan page walker termuat dan tab Step 1/2/3 terdeteksi, serta mencegah content script login iframe (`auth.netacad.com`) mencoba fetch `components.json` (CORS noise).
+- **v1.0.6:** walker tidak lagi wajib menemukan `<app-root>`/`<page-view>` sebelum menyapu tab, dan tetap menyapu tab Step 1/2/3 walau struktur halaman baru tidak punya `page-view`. Log rinci ditambahkan untuk menunjukkan frame, target walk, jumlah tab, dan hasil tiap klik.
 - Menghapus pembukaan otomatis situs pihak ketiga saat pertama kali ekstensi di-install.
 - Mempertahankan seluruh fitur inti: Native Solver, AI fallback, Auto-Click, Solve All, Module Walker, dan Stealth Mode.
 

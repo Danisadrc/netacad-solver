@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "NetAcad Solver",
   "description": "NetAcad quiz assistant — native solver + AI fallback.",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

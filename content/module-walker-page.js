@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.0.5';
+const WALKER_VERSION = '1.0.6';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -343,6 +343,8 @@ async function activateTabButton(button, token) {
   if (!button?.isConnected || isForbiddenWalkerElement(button)) return false;
 
   const label = button.querySelector?.('.tabs__nav-item-btn-inner') || button;
+  const labelText = (button.textContent || '').replace(/\s+/g, ' ').trim();
+  console.log(`NetAcad Solver v${WALKER_VERSION}: activating tab`, labelText);
 
   try {
     label.scrollIntoView?.({ behavior: 'auto', block: 'center' });
@@ -363,6 +365,7 @@ async function activateTabButton(button, token) {
 
   if (await waitForTabVisited(button, 900, token)) {
     await abortableSleep(200, token);
+    console.log(`NetAcad Solver v${WALKER_VERSION}: tab visited`, labelText);
     return true;
   }
 
@@ -380,6 +383,7 @@ async function activateTabButton(button, token) {
 
   const visited = await waitForTabVisited(button, 1200, token);
   await abortableSleep(200, token);
+  console.log(`NetAcad Solver v${WALKER_VERSION}: tab result`, labelText, visited);
   return visited;
 }
 
@@ -403,6 +407,7 @@ async function completeAllTabs(token) {
   }
 
   if (buttons.length === 0) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: no step tabs detected on this page`);
     if (deepHtmlSearch(document, 'tabs-view, .component.tabs, .tabs')) {
       console.log(`NetAcad Solver v${WALKER_VERSION}: tab host found, but no step tab buttons matched`);
     }
@@ -673,21 +678,54 @@ export function stopPageWalker() {
  * Walks the current Adapt `<page-view>` inside the Course content iframe and sends PAGE_WALK_DONE.
  */
 export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) {
-  // Never run inside outer React shell without `<app-root>`
-  let appRoot = document.querySelector('app-root');
-  if (!appRoot && window === window.top) return null;
+  const frameKind = window === window.top ? 'top frame' : 'child frame';
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: walk requested in ${frameKind}`,
+    walkId,
+    window.location.href
+  );
 
-  if (!appRoot) {
+  const getWalkTarget = () => ({
+    appRoot: document.querySelector('app-root'),
+    pageView: deepHtmlSearch(document, 'page-view'),
+    tabs: collectTabButtons(document).length
+  });
+
+  let target = getWalkTarget();
+  if (!target.appRoot && !target.pageView && target.tabs === 0) {
     const start = Date.now();
-    while (!appRoot && Date.now() - start < 2000) {
+    while (Date.now() - start < 2500) {
       await sleep(150);
-      appRoot = document.querySelector('app-root');
+      target = getWalkTarget();
+      if (target.appRoot || target.pageView || target.tabs > 0) break;
     }
-    if (!appRoot) return null;
+  }
+
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: walk target`,
+    {
+      appRoot: !!target.appRoot,
+      pageView: !!target.pageView,
+      tabs: target.tabs,
+      topFrame: window === window.top
+    }
+  );
+
+  // The outer LMS shell may have an <app-root>, but course content lives in
+  // the authoring-resources iframe. Never walk the shell itself.
+  if (window === window.top && !target.pageView && target.tabs === 0) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: skipping top frame (course content not here)`);
+    return null;
+  }
+
+  if (!target.appRoot && !target.pageView && target.tabs === 0) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: no course content in this frame, skipping`);
+    return null;
   }
 
   // Deduplicate resent walkId pings
   if (walkId && processedWalkIds.has(walkId)) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: duplicate walkId ignored`, walkId);
     return null;
   }
   if (walkId) {
@@ -710,6 +748,10 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
   const focusRegion = document.querySelector('span#foucs_content[aria-label]');
   const focusLabel = focusRegion?.getAttribute?.('aria-label') || '';
   if (!isMaterialModule || /\b(checkpoint\s*exam|final\s*exam)\b/i.test(focusLabel)) {
+    console.log(
+      `NetAcad Solver v${WALKER_VERSION}: skipping exam/survey page`,
+      { isMaterialModule, focusLabel }
+    );
     const res = { allComplete: false, remainingCount: 0, aborted: true };
     sendDone(res);
     return res;
@@ -721,6 +763,10 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
   try {
     const pageView = await waitForPageReady(token);
+    console.log(
+      `NetAcad Solver v${WALKER_VERSION}: page ready`,
+      { pageView: !!pageView, tabs: collectTabButtons(document).length }
+    );
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
       sendDone(res);
@@ -728,13 +774,14 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     }
 
     if (!pageView) {
-      const res = { allComplete: false, remainingCount: 1, aborted: false };
-      sendDone(res);
-      return res;
+      console.log(`NetAcad Solver v${WALKER_VERSION}: no page-view; continuing with tab sweep only`);
     }
 
     // Step A: Natural step-scroll across documentElement (triggers Adapt inview)
-    await performNaturalStepScroll(pageView, token);
+    if (pageView) {
+      await performNaturalStepScroll(pageView, token);
+      console.log(`NetAcad Solver v${WALKER_VERSION}: natural scroll done`);
+    }
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
       sendDone(res);
@@ -750,8 +797,9 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       return res;
     }
 
+    const contentRoot = pageView || document;
     const genericInteractiveList = deepHtmlSearch(
-      pageView,
+      contentRoot,
       'accordion-view, .component.accordion, flipcard-view, .component.flipcard, hotgraphic-view, .component.hotgraphic, narrative-view, .component.narrative, reveal-view, .component.reveal',
       false,
       Infinity
@@ -763,7 +811,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       }
     }
 
-    const syntaxList = deepHtmlSearch(pageView, 'syntax-checker-view, .component.syntax-checker', false, Infinity);
+    const syntaxList = deepHtmlSearch(contentRoot, 'syntax-checker-view, .component.syntax-checker', false, Infinity);
     for (const sc of syntaxList) {
       if (shouldAbort(token)) break;
       if (!isComponentComplete(sc)) {
@@ -771,7 +819,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       }
     }
 
-    const mediaList = deepHtmlSearch(pageView, 'media-view, .component.media', false, Infinity);
+    const mediaList = deepHtmlSearch(contentRoot, 'media-view, .component.media', false, Infinity);
     for (const media of mediaList) {
       if (shouldAbort(token)) break;
       if (!isComponentComplete(media)) {
@@ -780,7 +828,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     }
 
     if (!shouldAbort(token)) {
-      await completeModuleQuizzes(pageView, token);
+      await completeModuleQuizzes(contentRoot, token);
     }
 
     if (shouldAbort(token)) {
@@ -791,12 +839,16 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
     // Step C: Wait ~800ms for xAPI to record `.is-complete`, then report back
     await abortableSleep(800, token);
-    const remainingCount = countRemainingIncompleteComponents(pageView);
+    const remainingCount = countRemainingIncompleteComponents(contentRoot);
     const result = {
       allComplete: remainingCount === 0,
       remainingCount,
       aborted: shouldAbort(token)
     };
+    console.log(
+      `NetAcad Solver v${WALKER_VERSION}: page walk finished`,
+      { ...result, tabs: collectTabButtons(document).length }
+    );
     sendDone(result);
     return result;
   } catch (err) {
