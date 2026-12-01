@@ -25,25 +25,6 @@ const FORBIDDEN_WALKER_SELECTOR = [
 
 const NON_COMPLETABLE_TAGS = new Set(['blank-view', 'quicknav-view']);
 
-// Activities that require real manual work (Packet Tracer / hands-on lab).
-// The walker can open the page, but it can never finish these by clicking DOM.
-const MANUAL_ACTIVITY_SELECTOR = [
-  'packet-tracer-view',
-  'packet-tracer-activity-view',
-  'pt-view',
-  'pt-activity-view',
-  'launch-pt-view',
-  '.component.packet-tracer',
-  '.component.pt-activity',
-  '.pt-activity',
-  '[data-component-type*="packet-tracer"]',
-  'a[href$=".pka"]',
-  'a[href*=".pka?"]'
-].join(', ');
-
-const MANUAL_ACTIVITY_LABEL_REGEX =
-  /\b(launch|open|start)\b[\s\S]{0,60}\b(packet\s*tracer|pt\s*activity|lab)\b/i;
-
 let initialized = false;
 let isPageWalking = false;
 let abortRequested = false;
@@ -441,44 +422,6 @@ async function completeModuleQuizzes(pageView, token) {
   }
 }
 
-/**
- * Detects Packet Tracer / hands-on lab activities that cannot be auto-completed.
- * Returns `{ label }` when found, otherwise `null`.
- */
-function findManualActivity(pageView) {
-  if (!pageView) return null;
-
-  const direct = deepHtmlSearch(pageView, MANUAL_ACTIVITY_SELECTOR, false, Infinity);
-  if (direct.length > 0) {
-    const el = direct[0];
-    const label = (el.innerText || el.textContent || 'Packet Tracer / Lab activity')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80);
-    return { label: label || 'Packet Tracer / Lab activity' };
-  }
-
-  const clickables = deepHtmlSearch(pageView, 'a, button, [role="button"]', false, Infinity);
-  for (const el of clickables) {
-    const text = (el.innerText || el.textContent || el.getAttribute?.('aria-label') || '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (text && MANUAL_ACTIVITY_LABEL_REGEX.test(text)) {
-      return { label: text.slice(0, 80) };
-    }
-  }
-
-  const iframes = deepHtmlSearch(pageView, 'iframe[src]', false, Infinity);
-  for (const frame of iframes) {
-    const src = (frame.getAttribute?.('src') || '').toLowerCase();
-    if (/packet[-_]?tracer|\/pt\/|labs?\./.test(src)) {
-      return { label: 'Embedded Packet Tracer / Lab activity' };
-    }
-  }
-
-  return null;
-}
-
 function countRemainingIncompleteComponents(pageView) {
   if (!pageView) return 0;
   const comps = deepHtmlSearch(pageView, '.component, [sgpulse-type="component"]', false, Infinity);
@@ -631,11 +574,9 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     // Step C: Wait ~800ms for xAPI to record `.is-complete`, then report back
     await abortableSleep(800, token);
     const remainingCount = countRemainingIncompleteComponents(pageView);
-    const manualActivity = findManualActivity(pageView);
     const result = {
       allComplete: remainingCount === 0,
       remainingCount,
-      manualActivity: manualActivity ? manualActivity.label : null,
       aborted: shouldAbort(token)
     };
     sendDone(result);

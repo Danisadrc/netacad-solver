@@ -5,16 +5,10 @@ const browser = chrome;
 const NON_MATERIAL_TITLE_REGEX =
   /\b(checkpoint\s*exam|final\s*exam|practice\s*final|packet\s*tracer\s*assessment|end\s*of\s*course\s*survey|my\s*knowledge\s*check)\b/i;
 
-// Chapters that need manual work (Packet Tracer / hands-on lab) are walked once,
-// then skipped instead of being retried forever.
-const MANUAL_CHAPTER_TITLE_REGEX =
-  /\b(lab|packet\s*tracer|pt\s*activity|hands[-\s]*on|activity\s*file)\b/i;
-
-const PAGE_WALK_TIMEOUT_MS = 60000;
+const PAGE_WALK_TIMEOUT_MS = 90000;
 const PAGE_WALK_RETRY_PING_MS = 3500;
 const CHAPTER_COMPLETE_POLL_MS = 4000;
 const MAX_CHAPTER_ATTEMPTS = 2;
-const MODULE_ADVANCE_DELAY_MS = 600;
 
 let initialized = false;
 let isWalking = false;
@@ -22,10 +16,6 @@ let abortRequested = false;
 let activeRunToken = 0;
 let pendingWalkResolver = null;
 let pendingWalkId = null;
-
-// Survives repeated clicks on "Auto-Complete Module" while the tab stays open,
-// so manual labs are not re-walked over and over.
-const manualSkippedChapters = new Set();
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -125,13 +115,6 @@ function getShortChapterLabel(title) {
   return m ? m[1] : title.slice(0, 24);
 }
 
-function getModuleTitle(moduleBtn) {
-  const nameEl = moduleBtn?.querySelector?.('[class*="nodeName"]');
-  return (nameEl?.textContent || moduleBtn?.textContent || 'Module')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /**
  * Opens the Course Outline sidebar if collapsed on narrow viewports.
  */
@@ -165,9 +148,9 @@ async function ensureOutlineOpen(runToken) {
 
 /**
  * Selects the active material module (or first incomplete material module).
- * Exam / Survey / Knowledge Check nodes are ignored instead of blocking the run.
+ * Rejects Exam / Survey / Knowledge Check pages cleanly.
  */
-export function findTargetMaterialModule(excludeIds = []) {
+export function findTargetMaterialModule() {
   const moduleBtns = Array.from(
     document.querySelectorAll('#course-outline button[id^="node-button-"][role="treeitem"]')
   );
@@ -176,46 +159,33 @@ export function findTargetMaterialModule(excludeIds = []) {
     return { error: 'Course Outline tidak ditemukan. Buka halaman modul NetAcad.' };
   }
 
-  const excluded = new Set(excludeIds);
-  const materialModules = moduleBtns
-    .filter(isMaterialModuleButton)
-    .filter(btn => !excluded.has(btn.id));
-
-  if (materialModules.length === 0) {
-    return { error: 'Tidak ada modul materi yang tersisa.' };
+  // Check currently expanded module first
+  const expandedBtns = moduleBtns.filter(btn => btn.getAttribute('aria-expanded') === 'true');
+  if (expandedBtns.length > 0) {
+    const expandedMaterial = expandedBtns.find(isMaterialModuleButton);
+    if (expandedMaterial) {
+      return { moduleBtn: expandedMaterial };
+    }
+    return { error: 'Buka modul materi terlebih dahulu (Exam/Survey dilewati).' };
   }
 
-  // Prefer the module currently expanded by the user, as long as it still needs work.
-  const expandedMaterial = materialModules.find(btn => btn.getAttribute('aria-expanded') === 'true');
-  if (expandedMaterial && getModulePercentage(expandedMaterial) < 100) {
-    return { moduleBtn: expandedMaterial };
+  // If user is currently viewing a non-material page (e.g. Checkpoint Exam) with nothing expanded
+  if (NON_MATERIAL_TITLE_REGEX.test(document.title || '')) {
+    return { error: 'Buka modul materi terlebih dahulu (Exam/Survey dilewati).' };
+  }
+
+  // Otherwise pick the first incomplete material module
+  const materialModules = moduleBtns.filter(isMaterialModuleButton);
+  if (materialModules.length === 0) {
+    return { error: 'Buka modul materi terlebih dahulu.' };
   }
 
   const incomplete = materialModules.find(btn => getModulePercentage(btn) < 100);
-  if (incomplete) {
-    return { moduleBtn: incomplete };
+  if (!incomplete) {
+    return { alreadyComplete: true, moduleBtn: materialModules[0] };
   }
 
-  return { alreadyComplete: true, moduleBtn: materialModules[0] };
-}
-
-/**
- * Finds the next incomplete material module after the current one (wraps around once).
- */
-function findNextIncompleteMaterialModule(currentModuleId, excludeIds) {
-  const materialModules = Array.from(
-    document.querySelectorAll('#course-outline button[id^="node-button-"][role="treeitem"]')
-  ).filter(isMaterialModuleButton);
-
-  if (materialModules.length === 0) return null;
-
-  const excluded = new Set(excludeIds);
-  const currentIndex = materialModules.findIndex(btn => btn.id === currentModuleId);
-  const ordered = currentIndex >= 0
-    ? [...materialModules.slice(currentIndex + 1), ...materialModules.slice(0, currentIndex)]
-    : materialModules;
-
-  return ordered.find(btn => !excluded.has(btn.id) && getModulePercentage(btn) < 100) || null;
+  return { moduleBtn: incomplete };
 }
 
 function getChapterContainerForModule(moduleBtn) {
@@ -310,7 +280,7 @@ function requestIframeWalk(walkId, chapterTitle, runToken) {
 
     timeoutTimer = setTimeout(() => {
       finish({ walkId, timedOut: true, allComplete: false, remainingCount: -1 });
-    }, MANUAL_CHAPTER_TITLE_REGEX.test(chapterTitle || '') ? 30000 : PAGE_WALK_TIMEOUT_MS);
+    }, PAGE_WALK_TIMEOUT_MS);
 
     abortPoll = setInterval(() => {
       if (shouldAbort(runToken)) {
@@ -318,103 +288,6 @@ function requestIframeWalk(walkId, chapterTitle, runToken) {
       }
     }, 150);
   });
-}
-
-/**
- * Walks every not-yet-completed chapter of one module.
- * Manual labs are walked once, then skipped (never retried on later clicks).
- */
-async function walkModuleChapters({
-  moduleId,
-  runToken,
-  attemptsByChapter,
-  skippedChapters
-}) {
-  let completedNow = 0;
-  let skippedNow = 0;
-
-  while (!shouldAbort(runToken)) {
-    const liveModuleBtn = document.getElementById(moduleId);
-    if (!liveModuleBtn || !isMaterialModuleButton(liveModuleBtn)) break;
-
-    if (getModulePercentage(liveModuleBtn) >= 100) {
-      break;
-    }
-
-    const chapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
-    if (shouldAbort(runToken) || chapters.length === 0) break;
-
-    const totalCount = chapters.length;
-    const completedCount = chapters.filter(isChapterCompleted).length;
-    const nextChapter = chapters.find(ch =>
-      !isChapterCompleted(ch) &&
-      !skippedChapters.has(ch.id) &&
-      !manualSkippedChapters.has(ch.id)
-    );
-
-    if (!nextChapter) break;
-
-    const chapterId = nextChapter.id;
-    const chapterTitle = getChapterTitle(nextChapter);
-    const shortLabel = getShortChapterLabel(chapterTitle);
-    const attempts = (attemptsByChapter.get(chapterId) || 0) + 1;
-    attemptsByChapter.set(chapterId, attempts);
-
-    const isManualTitle = MANUAL_CHAPTER_TITLE_REGEX.test(chapterTitle);
-    const maxAttempts = isManualTitle ? 1 : MAX_CHAPTER_ATTEMPTS;
-
-    const statusMsg = `Walking ${shortLabel} (${completedCount + 1}/${totalCount})...`;
-    updateWalkerStorage(true, statusMsg);
-    showWalkerToast('Auto-Complete Module', statusMsg);
-
-    // Navigate to the chapter if not already active (or on retry to ensure focus)
-    if (!isChapterActive(nextChapter) || attempts > 1) {
-      nextChapter.click();
-      if (!(await abortableSleep(900, runToken))) break;
-    } else {
-      if (!(await abortableSleep(250, runToken))) break;
-    }
-
-    const walkId = `walk-${runToken}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const walkRes = await requestIframeWalk(walkId, chapterTitle, runToken);
-    if (shouldAbort(runToken) || walkRes?.aborted) break;
-
-    // Poll up to 4s for sidebar icon to sync to `img[alt="completed"]` via xAPI + GraphQL
-    const pollStart = Date.now();
-    let nowCompleted = false;
-    while (Date.now() - pollStart < CHAPTER_COMPLETE_POLL_MS) {
-      if (shouldAbort(runToken)) break;
-      const liveChapterBtn = document.getElementById(chapterId);
-      if (liveChapterBtn && isChapterCompleted(liveChapterBtn)) {
-        nowCompleted = true;
-        break;
-      }
-      await sleep(250);
-    }
-
-    if (shouldAbort(runToken)) break;
-
-    if (nowCompleted) {
-      completedNow++;
-    } else {
-      const isManualActivity = !!walkRes?.manualActivity;
-      if (isManualActivity) {
-        manualSkippedChapters.add(chapterId);
-        skippedChapters.add(chapterId);
-        skippedNow++;
-        const skipMsg = `Lab manual dilewati: ${shortLabel}`;
-        updateWalkerStorage(true, skipMsg);
-        showWalkerToast('Auto-Complete Module', skipMsg);
-      } else if (attempts >= maxAttempts) {
-        skippedChapters.add(chapterId);
-        skippedNow++;
-      }
-    }
-
-    if (!(await abortableSleep(350, runToken))) break;
-  }
-
-  return { completedNow, skippedNow };
 }
 
 export function stopModuleWalker(reason = '', silent = false, broadcastStop = true) {
@@ -457,9 +330,6 @@ export async function startModuleWalker() {
 
   const attemptsByChapter = new Map();
   const skippedChapters = new Set();
-  const processedModules = new Set();
-  let totalCompleted = 0;
-  let totalSkipped = 0;
 
   try {
     updateWalkerStorage(true, 'Memeriksa Course Outline...');
@@ -474,91 +344,99 @@ export async function startModuleWalker() {
       return;
     }
 
-    let target = findTargetMaterialModule();
+    const target = findTargetMaterialModule();
     if (target.error) {
       updateWalkerStorage(false, target.error);
       showWalkerToast('Auto-Complete Module', target.error);
       return;
     }
 
-    if (target.alreadyComplete) {
-      const msg = 'Semua modul materi sudah 100% selesai!';
+    if (target.alreadyComplete || getModulePercentage(target.moduleBtn) >= 100) {
+      const msg = 'Module sudah 100% selesai!';
       updateWalkerStorage(false, msg);
       showWalkerToast('Auto-Complete Module', msg);
       return;
     }
 
-    // Walk every incomplete material module in order, instead of stopping on
-    // the first module and repeating it on the next click.
+    const moduleId = target.moduleBtn.id;
+    const initialChapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
+    if (shouldAbort(runToken)) return;
+
+    if (initialChapters.length === 0) {
+      const msg = 'Tidak ada bab yang ditemukan pada modul ini.';
+      updateWalkerStorage(false, msg);
+      showWalkerToast('Auto-Complete Module', msg);
+      return;
+    }
+
     while (!shouldAbort(runToken)) {
-      const moduleBtn = target.moduleBtn;
-      if (!moduleBtn) break;
+      const liveModuleBtn = document.getElementById(moduleId);
+      if (!liveModuleBtn || !isMaterialModuleButton(liveModuleBtn)) break;
 
-      const moduleId = moduleBtn.id;
-      if (processedModules.has(moduleId)) break;
-      processedModules.add(moduleId);
+      if (getModulePercentage(liveModuleBtn) >= 100) {
+        break;
+      }
 
-      const moduleTitle = getModuleTitle(moduleBtn);
-      const moduleLabel = moduleTitle.length > 44 ? `${moduleTitle.slice(0, 44)}…` : moduleTitle;
+      const chapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
+      if (shouldAbort(runToken) || chapters.length === 0) break;
 
-      const initialChapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
-      if (shouldAbort(runToken)) break;
+      const totalCount = chapters.length;
+      const completedCount = chapters.filter(isChapterCompleted).length;
+      const nextChapter = chapters.find(ch => !isChapterCompleted(ch) && !skippedChapters.has(ch.id));
 
-      if (initialChapters.length > 0) {
-        updateWalkerStorage(true, `Module: ${moduleLabel}`);
-        showWalkerToast('Auto-Complete Module', `Module: ${moduleLabel}`);
+      if (!nextChapter) {
+        break;
+      }
 
-        const result = await walkModuleChapters({
-          moduleId,
-          runToken,
-          attemptsByChapter,
-          skippedChapters
-        });
-        totalCompleted += result.completedNow;
-        totalSkipped += result.skippedNow;
-      } else {
-        // Give a slow-loading outline one more chance before moving on.
+      const chapterId = nextChapter.id;
+      const chapterTitle = getChapterTitle(nextChapter);
+      const shortLabel = getShortChapterLabel(chapterTitle);
+      const attempts = (attemptsByChapter.get(chapterId) || 0) + 1;
+      attemptsByChapter.set(chapterId, attempts);
+
+      const statusMsg = `Walking ${shortLabel} (${completedCount + 1}/${totalCount})...`;
+      updateWalkerStorage(true, statusMsg);
+      showWalkerToast('Auto-Complete Module', statusMsg);
+
+      // Navigate to the chapter if not already active (or on retry to ensure focus)
+      if (!isChapterActive(nextChapter) || attempts > 1) {
+        nextChapter.click();
         if (!(await abortableSleep(900, runToken))) break;
-        const retryChapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
-        if (shouldAbort(runToken)) break;
-        if (retryChapters.length > 0) {
-          updateWalkerStorage(true, `Module: ${moduleLabel}`);
-          showWalkerToast('Auto-Complete Module', `Module: ${moduleLabel}`);
+      } else {
+        if (!(await abortableSleep(250, runToken))) break;
+      }
 
-          const result = await walkModuleChapters({
-            moduleId,
-            runToken,
-            attemptsByChapter,
-            skippedChapters
-          });
-          totalCompleted += result.completedNow;
-          totalSkipped += result.skippedNow;
+      const walkId = `walk-${runToken}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const walkRes = await requestIframeWalk(walkId, chapterTitle, runToken);
+      if (shouldAbort(runToken) || walkRes?.aborted) break;
+
+      // Poll up to 4s for sidebar icon to sync to `img[alt="completed"]` via xAPI + GraphQL
+      const pollStart = Date.now();
+      let nowCompleted = false;
+      while (Date.now() - pollStart < CHAPTER_COMPLETE_POLL_MS) {
+        if (shouldAbort(runToken)) break;
+        const liveChapterBtn = document.getElementById(chapterId);
+        if (liveChapterBtn && isChapterCompleted(liveChapterBtn)) {
+          nowCompleted = true;
+          break;
         }
+        await sleep(250);
       }
 
       if (shouldAbort(runToken)) break;
 
-      const nextModule = findNextIncompleteMaterialModule(moduleId, processedModules);
-      if (!nextModule) break;
+      if (!nowCompleted && attempts >= MAX_CHAPTER_ATTEMPTS) {
+        skippedChapters.add(chapterId);
+      }
 
-      target = { moduleBtn: nextModule };
-      const nextTitle = getModuleTitle(nextModule);
-      const nextLabel = nextTitle.length > 44 ? `${nextTitle.slice(0, 44)}…` : nextTitle;
-      updateWalkerStorage(true, `Lanjut ke module: ${nextLabel}`);
-      showWalkerToast('Auto-Complete Module', `Lanjut ke module: ${nextLabel}`);
-
-      if (!(await abortableSleep(MODULE_ADVANCE_DELAY_MS, runToken))) break;
+      if (!(await abortableSleep(350, runToken))) break;
     }
 
     if (!shouldAbort(runToken)) {
-      let finalMsg;
-      if (totalCompleted === 0 && totalSkipped === 0) {
-        finalMsg = 'Tidak ada bab baru yang bisa diproses.';
-      } else if (totalSkipped === 0) {
-        finalMsg = `Selesai! ${totalCompleted} bab berhasil diproses.`;
-      } else {
-        finalMsg = `Selesai! ${totalCompleted} bab berhasil, ${totalSkipped} lab manual dilewati.`;
-      }
+      const finalMsg =
+        skippedChapters.size === 0
+          ? 'Module completed!'
+          : `Completed with ${skippedChapters.size} skipped`;
       updateWalkerStorage(false, finalMsg);
       showWalkerToast('Auto-Complete Module', finalMsg);
     }

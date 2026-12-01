@@ -1,4 +1,4 @@
-# NetAcad Solver `v1.0.1`
+# NetAcad Solver `v1.0.2`
 
 > Chrome Extension (**Manifest V3**) untuk membantu mengerjakan kuis latihan modul hingga Checkpoint & Final Exam di **Cisco Networking Academy** (`*.netacad.com` & `*.netacad.net`).
 
@@ -39,8 +39,6 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 
 ### 5. Auto-Complete Module (Module Walker)
 - Menelusuri halaman modul satu per satu secara otomatis, menjalankan solver di tiap halaman, lalu lanjut ke halaman berikutnya.
-- **Lab / Packet Tracer dilewati dengan aman:** halaman yang butuh pengerjaan manual (Lab, Packet Tracer, `.pka`) hanya dibuka sekali, lalu ditandai sebagai *manual skip* — tidak di-retry terus-menerus.
-- **Lanjut otomatis ke modul berikutnya:** setelah satu modul selesai (atau hanya menyisakan lab manual), walker pindah ke modul materi berikutnya yang belum 100%, bukan mengulang modul yang sama.
 - Bisa dihentikan kapan saja lewat tombol **Stop Module Walker** atau `Esc`.
 
 ### 6. Mode Stealth / Panic Button (`Alt + H`)
@@ -91,7 +89,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 ## Struktur Proyek
 
 ```text
-├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.1)
+├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.2)
 ├── background/
 │   └── background.js             # Service Worker: client API AI & interceptor components.json
 ├── content/
@@ -127,9 +125,9 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 - **MeowCad** — Basis arsitektur *native solver* awal berbasis `components.json` dan traversal Shadow DOM (`meowcad-*`) yang menjadi fondasi deteksi kuis modul.
 
 ### Perubahan pada Versi Ini (NetAcad Solver)
-- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.1` dan ikon baru.
+- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.2` dan ikon baru.
+- **Logika solver & Module Walker 100% sama dengan versi asli** — hanya tampilan, nama, dan ikon yang diubah.
 - Menghapus pembukaan otomatis situs pihak ketiga saat pertama kali ekstensi di-install.
-- **Fix Module Walker:** mendeteksi halaman Lab / Packet Tracer yang tidak bisa diselesaikan otomatis, melewatinya tanpa retry berulang, dan melanjutkan ke modul materi berikutnya alih-alih mengulang modul yang sama.
 - Mempertahankan seluruh fitur inti: Native Solver, AI fallback, Auto-Click, Solve All, Module Walker, dan Stealth Mode.
 
 ---
