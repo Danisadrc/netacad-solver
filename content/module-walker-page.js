@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.1.1';
+const WALKER_VERSION = '1.1.2';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -31,6 +31,8 @@ let isPageWalking = false;
 let abortRequested = false;
 let activeWalkToken = 0;
 const processedWalkIds = new Set();
+const processedQuizStartButtons = new WeakSet();
+const openedLabHrefs = new Set();
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -125,6 +127,19 @@ function safeClick(el) {
     );
   }
   return true;
+}
+
+function isElementVisible(el) {
+  if (!el || !el.isConnected) return false;
+  try {
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (!style) return true;
+    return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+  } catch (e) {
+    return true;
+  }
 }
 
 function isProgressCheckAlertVisible() {
@@ -414,6 +429,75 @@ async function activateTabButton(button, token) {
 }
 
 /**
+ * Opens lab / Packet Tracer links that normally open in a new browser tab.
+ * These are deliberately skipped by the safety guard elsewhere, so this runs
+ * as an explicit, opt-in step at the end of a page walk.
+ */
+async function openLabLinks(token) {
+  const candidates = deepHtmlSearch(document, 'a[href], button, [role="link"]', false, Infinity);
+  let opened = 0;
+
+  for (const el of candidates) {
+    if (shouldAbort(token)) return;
+    if (opened >= 5) break;
+
+    const tag = el.tagName?.toLowerCase() || '';
+    if (tag === 'button' && (el.type === 'submit' || el.disabled)) continue;
+
+    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 200) continue;
+
+    const href = el.getAttribute?.('href') || '';
+    const target = el.getAttribute?.('target') || '';
+    const looksLab = /\blabs?\b|packet\s*tracer|packet[-_ ]?tracer/i.test(text) ||
+      /\blabs?\b|packet[-_ ]?tracer/i.test(href);
+    const looksLaunch = target === '_blank' ||
+      /\b(launch|open|start|access|begin|go\s*to)\b/i.test(text);
+
+    if (!looksLab || !looksLaunch) continue;
+    if (/\.(pka|pkt|pdf|zip|docx?|pptx?)(\?|#|$)/i.test(href)) continue;
+    if (/^javascript:/i.test(href)) continue;
+
+    const key = href || `${tag}:${text}`;
+    if (openedLabHrefs.has(key)) continue;
+    openedLabHrefs.add(key);
+
+    console.log(
+      `NetAcad Solver v${WALKER_VERSION}: opening lab link`,
+      { text, href, target }
+    );
+
+    try {
+      el.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+    } catch (e) { }
+
+    try {
+      // Ctrl/Cmd-click opens the lab in a background tab so this tab keeps
+      // running the walker instead of being throttled in the background.
+      el.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        button: 0,
+        ctrlKey: true,
+        metaKey: true
+      }));
+      opened++;
+    } catch (e) {
+      try {
+        el.click();
+        opened++;
+      } catch (e2) { }
+    }
+
+    await abortableSleep(700, token);
+  }
+
+  console.log(`NetAcad Solver v${WALKER_VERSION}: lab links opened`, opened);
+}
+
+/**
  * Completes every supported interactive component inside a root element.
  * Used both for the whole page and for each tab panel.
  */
@@ -691,25 +775,62 @@ async function completeModuleQuizzes(pageView, token) {
 
   // Click Start button on `<adaptive-start-screen-view>` ONLY for incomplete in-module quizzes (never Exam)
   const startScreens = deepHtmlSearch(pageView, 'adaptive-start-screen-view', false, Infinity);
+  let startedCount = 0;
   for (const screen of startScreens) {
     if (shouldAbort(token)) return;
     const parentArticle = closestAcrossShadow(screen, 'article-view, .article');
     if (parentArticle && isComponentComplete(parentArticle)) continue;
 
     const startBtn = deepHtmlSearch(screen, 'div.start-button.start[role="button"], .start-button.start');
-    if (startBtn && startBtn.isConnected) {
+    if (startBtn && startBtn.isConnected && !processedQuizStartButtons.has(startBtn)) {
+      processedQuizStartButtons.add(startBtn);
       safeClick(startBtn);
+      startedCount++;
       await abortableSleep(900, token);
     }
   }
 
+  // Check Your Understanding often uses the same Start button outside an
+  // adaptive-start-screen-view. Click any visible Start/Begin button that
+  // belongs to a quiz host before looking for Solve buttons.
+  const genericStartButtons = deepHtmlSearch(
+    pageView,
+    'div.start-button.start[role="button"], .start-button, button.start-button, [role="button"][class*="start"]',
+    false,
+    Infinity
+  );
+  for (const btn of genericStartButtons) {
+    if (shouldAbort(token)) return;
+    if (processedQuizStartButtons.has(btn) || !isElementVisible(btn)) continue;
+    if (closestAcrossShadow(btn, 'adaptive-start-screen-view')) continue;
+
+    const text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text && !/^(start|begin|start\s+(quiz|activity|assessment)|begin\s+(quiz|activity))\b/i.test(text)) continue;
+
+    processedQuizStartButtons.add(btn);
+    console.log(`NetAcad Solver v${WALKER_VERSION}: clicking quiz start`, text || '(no text)');
+    safeClick(btn);
+    startedCount++;
+    await abortableSleep(900, token);
+  }
+
   if (shouldAbort(token)) return;
 
-  // Wait up to 2.5s for ui-manager / visual-extractor to inject Solve buttons
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: quiz sweep`,
+    {
+      hosts: quizHosts.length,
+      allComplete: allQuizzesComplete,
+      startButtons: genericStartButtons.length,
+      started: startedCount
+    }
+  );
+
+  // Wait up to 6s for ui-manager / visual-extractor to inject Solve buttons
   const waitStart = Date.now();
   let nativeBtns = [];
   let visualBtns = [];
-  while (Date.now() - waitStart < 2500) {
+  while (Date.now() - waitStart < 6000) {
     if (shouldAbort(token)) return;
     nativeBtns = deepHtmlSearch(document, '[id^="meowcad-actions-"] button[data-meowcad-role="solve"]', false, Infinity);
     visualBtns = deepHtmlSearch(document, '.visual-extractor-actions button[data-meowcad-role="solve"]', false, Infinity);
@@ -718,6 +839,11 @@ async function completeModuleQuizzes(pageView, token) {
   }
 
   if (shouldAbort(token)) return;
+
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: quiz solve buttons`,
+    { native: nativeBtns.length, visual: visualBtns.length }
+  );
 
   if (nativeBtns.length > 0) {
     await runAutoSolveAdvanceLoop({
@@ -864,6 +990,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
   const token = ++activeWalkToken;
   isPageWalking = true;
   abortRequested = false;
+  openedLabHrefs.clear();
 
   try {
     const pageView = await waitForPageReady(token);
@@ -923,6 +1050,10 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
     // Step E: Final tab sweep in case quizzes unlocked further steps.
     await completeAllTabs(token);
+
+    // Step F: Open lab / Packet Tracer links last, so any new foreground tab
+    // cannot throttle the rest of the walk.
+    await openLabLinks(token);
 
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };

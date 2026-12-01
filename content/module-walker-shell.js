@@ -1,7 +1,7 @@
 import { isStealthModeActive, onStealthModeChange } from "./stealth-manager.js";
 
 const browser = chrome;
-const SHELL_VERSION = '1.1.1';
+const SHELL_VERSION = '1.1.2';
 
 const NON_MATERIAL_TITLE_REGEX =
   /\b(checkpoint\s*exam|final\s*exam|practice\s*final|packet\s*tracer\s*assessment|end\s*of\s*course\s*survey|my\s*knowledge\s*check)\b/i;
