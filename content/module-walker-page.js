@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.1.0';
+const WALKER_VERSION = '1.1.1';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -240,6 +240,24 @@ function isTabVisited(el) {
   return false;
 }
 
+/** Returns true when this tab is the currently selected one. */
+function isTabSelected(el) {
+  if (!el) return false;
+  return el.classList?.contains('isSelected') ||
+    el.classList?.contains('is-selected') ||
+    el.getAttribute?.('aria-selected') === 'true';
+}
+
+async function waitForTabSelected(button, timeoutMs, token) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (shouldAbort(token)) return false;
+    if (isTabSelected(button)) return true;
+    await abortableSleep(120, token);
+  }
+  return isTabSelected(button);
+}
+
 /** Resolves the real tab button for a label / child element. */
 function resolveTabButton(el) {
   if (!el) return null;
@@ -343,8 +361,9 @@ async function waitForTabVisited(button, timeoutMs, token) {
 }
 
 /**
- * Clicks one step tab and waits until it is really marked `.is-visited`.
- * Tries the inner label first (as a real user click would), then the button.
+ * Clicks one step tab and waits until it becomes the selected tab.
+ * Visits (`is-visited`) can persist from previous runs, so selection is the
+ * reliable signal that the click actually opened this step's panel.
  */
 async function activateTabButton(button, token) {
   if (!button?.isConnected || isForbiddenWalkerElement(button)) return false;
@@ -370,9 +389,9 @@ async function activateTabButton(button, token) {
     } catch (e) { }
   }
 
-  if (await waitForTabVisited(button, 900, token)) {
-    await abortableSleep(200, token);
-    console.log(`NetAcad Solver v${WALKER_VERSION}: tab visited`, labelText);
+  if (await waitForTabSelected(button, 1200, token)) {
+    await abortableSleep(150, token);
+    console.log(`NetAcad Solver v${WALKER_VERSION}: tab selected`, labelText);
     return true;
   }
 
@@ -388,10 +407,51 @@ async function activateTabButton(button, token) {
     }
   }
 
-  const visited = await waitForTabVisited(button, 1200, token);
-  await abortableSleep(200, token);
-  console.log(`NetAcad Solver v${WALKER_VERSION}: tab result`, labelText, visited);
-  return visited;
+  const selected = await waitForTabSelected(button, 1200, token);
+  await abortableSleep(150, token);
+  console.log(`NetAcad Solver v${WALKER_VERSION}: tab select result`, labelText, selected);
+  return selected;
+}
+
+/**
+ * Completes every supported interactive component inside a root element.
+ * Used both for the whole page and for each tab panel.
+ */
+async function completeContentIn(root, token) {
+  if (!root || shouldAbort(token)) return;
+
+  const genericInteractiveList = deepHtmlSearch(
+    root,
+    'accordion-view, .component.accordion, flipcard-view, .component.flipcard, hotgraphic-view, .component.hotgraphic, narrative-view, .component.narrative, reveal-view, .component.reveal',
+    false,
+    Infinity
+  );
+  for (const widget of genericInteractiveList) {
+    if (shouldAbort(token)) return;
+    if (!isComponentComplete(widget)) {
+      await completeGenericInteractive(widget, token);
+    }
+  }
+
+  const syntaxList = deepHtmlSearch(root, 'syntax-checker-view, .component.syntax-checker', false, Infinity);
+  for (const sc of syntaxList) {
+    if (shouldAbort(token)) return;
+    if (!isComponentComplete(sc)) {
+      await completeSyntaxChecker(sc, token);
+    }
+  }
+
+  const mediaList = deepHtmlSearch(root, 'media-view, .component.media', false, Infinity);
+  for (const media of mediaList) {
+    if (shouldAbort(token)) return;
+    if (!isComponentComplete(media)) {
+      await completeVideoComponent(media, token);
+    }
+  }
+
+  if (!shouldAbort(token)) {
+    await completeModuleQuizzes(root, token);
+  }
 }
 
 /**
@@ -400,7 +460,7 @@ async function activateTabButton(button, token) {
  * each selection, and some steppers only enable the next step after the
  * previous one is marked visited.
  */
-async function completeAllTabs(token) {
+async function completeAllTabs(token, { force = false } = {}) {
   let buttons = collectTabButtons(document);
 
   // Tabs can render lazily; wait briefly if a tabs host exists.
@@ -425,22 +485,43 @@ async function completeAllTabs(token) {
     `NetAcad Solver v${WALKER_VERSION}: step tabs found`,
     buttons.length,
     '(visited:', buttons.filter(isTabVisited).length + ')',
+    'force:', force,
     buttons.map(btn => (btn.textContent || '').replace(/\s+/g, ' ').trim()).join(' | ')
   );
 
   for (let pass = 0; pass < 4; pass++) {
     if (shouldAbort(token)) return;
 
-    const pending = collectTabButtons(document).filter(btn => !isTabVisited(btn));
+    const allButtons = collectTabButtons(document);
+    // First pass of the first sweep clicks every tab even if `is-visited`
+    // persisted from a previous run, because that flag does not mean the
+    // step's panel content was completed.
+    const pending = (force && pass === 0)
+      ? allButtons
+      : allButtons.filter(btn => !isTabVisited(btn));
     if (pending.length === 0) break;
 
     let activated = 0;
     for (const button of pending) {
       if (shouldAbort(token)) return;
-      if (!button.isConnected || isTabVisited(button)) continue;
-      if (await activateTabButton(button, token)) {
-        activated++;
+      if (!button.isConnected) continue;
+
+      const labelText = (button.textContent || '').replace(/\s+/g, ' ').trim();
+      const selected = await activateTabButton(button, token);
+      if (!selected && !isTabVisited(button)) continue;
+
+      const panel = findTabPanel(button);
+      if (panel) {
+        console.log(`NetAcad Solver v${WALKER_VERSION}: completing tab panel`, labelText);
+        await completeContentIn(panel, token);
+        if (shouldAbort(token)) return;
       }
+
+      const liveButton = collectTabButtons(document).find(
+        btn => (btn.textContent || '').replace(/\s+/g, ' ').trim() === labelText
+      ) || button;
+      await waitForTabVisited(liveButton, 1200, token);
+      if (selected || isTabVisited(liveButton)) activated++;
     }
 
     if (activated === 0) break;
@@ -802,7 +883,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
     // Step A: Visit Step 1/2/3 tabs first. The natural scroll can take a long
     // time on content-heavy pages, and the shell may time out before tabs run.
-    await completeAllTabs(token);
+    await completeAllTabs(token, { force: true });
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
       sendDone(res);
@@ -838,38 +919,10 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
     // Step D: Complete interactive widgets, syntax checkers, videos, quizzes.
     const contentRoot = pageView || document;
-    const genericInteractiveList = deepHtmlSearch(
-      contentRoot,
-      'accordion-view, .component.accordion, flipcard-view, .component.flipcard, hotgraphic-view, .component.hotgraphic, narrative-view, .component.narrative, reveal-view, .component.reveal',
-      false,
-      Infinity
-    );
-    for (const widget of genericInteractiveList) {
-      if (shouldAbort(token)) break;
-      if (!isComponentComplete(widget)) {
-        await completeGenericInteractive(widget, token);
-      }
-    }
+    await completeContentIn(contentRoot, token);
 
-    const syntaxList = deepHtmlSearch(contentRoot, 'syntax-checker-view, .component.syntax-checker', false, Infinity);
-    for (const sc of syntaxList) {
-      if (shouldAbort(token)) break;
-      if (!isComponentComplete(sc)) {
-        await completeSyntaxChecker(sc, token);
-      }
-    }
-
-    const mediaList = deepHtmlSearch(contentRoot, 'media-view, .component.media', false, Infinity);
-    for (const media of mediaList) {
-      if (shouldAbort(token)) break;
-      if (!isComponentComplete(media)) {
-        await completeVideoComponent(media, token);
-      }
-    }
-
-    if (!shouldAbort(token)) {
-      await completeModuleQuizzes(contentRoot, token);
-    }
+    // Step E: Final tab sweep in case quizzes unlocked further steps.
+    await completeAllTabs(token);
 
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
