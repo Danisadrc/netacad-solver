@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.0.8';
+const WALKER_VERSION = '1.0.9';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -416,7 +416,8 @@ async function completeAllTabs(token) {
   console.log(
     `NetAcad Solver v${WALKER_VERSION}: step tabs found`,
     buttons.length,
-    '(visited:', buttons.filter(isTabVisited).length + ')'
+    '(visited:', buttons.filter(isTabVisited).length + ')',
+    buttons.map(btn => (btn.textContent || '').replace(/\s+/g, ' ').trim()).join(' | ')
   );
 
   for (let pass = 0; pass < 4; pass++) {
@@ -435,6 +436,15 @@ async function completeAllTabs(token) {
     }
 
     if (activated === 0) break;
+    console.log(
+      `NetAcad Solver v${WALKER_VERSION}: tab pass ${pass + 1}`,
+      {
+        pending: pending.length,
+        activated,
+        visited: collectTabButtons(document).filter(isTabVisited).length,
+        total: collectTabButtons(document).length
+      }
+    );
     if (!(await abortableSleep(350, token))) return;
   }
 
@@ -716,7 +726,8 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       tabs: target.tabs,
       labels: collectTabButtons(document)
         .map(btn => (btn.textContent || '').replace(/\s+/g, ' ').trim())
-        .slice(0, 10),
+        .slice(0, 10)
+        .join(' | '),
       topFrame: window === window.top
     }
   );
@@ -783,8 +794,16 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
     // Step A: Natural step-scroll across documentElement (triggers Adapt inview)
     if (pageView) {
+      const scrollStart = Date.now();
       await performNaturalStepScroll(pageView, token);
-      console.log(`NetAcad Solver v${WALKER_VERSION}: natural scroll done`);
+      console.log(
+        `NetAcad Solver v${WALKER_VERSION}: natural scroll done`,
+        {
+          elapsedMs: Date.now() - scrollStart,
+          scrollHeight: document.documentElement?.scrollHeight || 0,
+          tabs: collectTabButtons(document).length
+        }
+      );
     }
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
