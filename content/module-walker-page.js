@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.0.9';
+const WALKER_VERSION = '1.1.0';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -175,9 +175,10 @@ async function performNaturalStepScroll(pageView, token) {
 
   if (docEl) {
     const totalHeight = Math.max(docEl.scrollHeight || 0, document.body?.scrollHeight || 0);
+    const deadline = Date.now() + 20000;
     let y = 0;
 
-    while (y <= totalHeight) {
+    while (y <= totalHeight && Date.now() < deadline) {
       if (shouldAbort(token)) return;
       try {
         docEl.scrollTop = y;
@@ -187,6 +188,13 @@ async function performNaturalStepScroll(pageView, token) {
       } catch (e) { }
       if (!(await abortableSleep(260, token))) return;
       y += stepPx;
+    }
+
+    if (Date.now() >= deadline && y <= totalHeight) {
+      console.warn(
+        `NetAcad Solver v${WALKER_VERSION}: natural scroll capped at 20s`,
+        { reached: y, totalHeight }
+      );
     }
 
     // Ensure bottom is reached
@@ -792,7 +800,16 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       console.log(`NetAcad Solver v${WALKER_VERSION}: no page-view; continuing with tab sweep only`);
     }
 
-    // Step A: Natural step-scroll across documentElement (triggers Adapt inview)
+    // Step A: Visit Step 1/2/3 tabs first. The natural scroll can take a long
+    // time on content-heavy pages, and the shell may time out before tabs run.
+    await completeAllTabs(token);
+    if (shouldAbort(token)) {
+      const res = { allComplete: false, remainingCount: 0, aborted: true };
+      sendDone(res);
+      return res;
+    }
+
+    // Step B: Natural step-scroll across documentElement (triggers Adapt inview)
     if (pageView) {
       const scrollStart = Date.now();
       await performNaturalStepScroll(pageView, token);
@@ -811,8 +828,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       return res;
     }
 
-    // Step B: Visit every Step 1/2/3 tab, then complete interactive widgets,
-    // syntax checkers, videos, and in-module quizzes.
+    // Step C: Second tab sweep catches steps that rendered lazily during scroll.
     await completeAllTabs(token);
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
@@ -820,6 +836,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       return res;
     }
 
+    // Step D: Complete interactive widgets, syntax checkers, videos, quizzes.
     const contentRoot = pageView || document;
     const genericInteractiveList = deepHtmlSearch(
       contentRoot,
