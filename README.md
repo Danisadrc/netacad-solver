@@ -1,4 +1,4 @@
-# NetAcad Solver `v1.0.3`
+# NetAcad Solver `v1.0.4`
 
 > Chrome Extension (**Manifest V3**) untuk membantu mengerjakan kuis latihan modul hingga Checkpoint & Final Exam di **Cisco Networking Academy** (`*.netacad.com` & `*.netacad.net`).
 
@@ -90,7 +90,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 ## Struktur Proyek
 
 ```text
-├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.3)
+├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.4)
 ├── background/
 │   └── background.js             # Service Worker: client API AI & interceptor components.json
 ├── content/
@@ -126,8 +126,9 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 - **MeowCad** — Basis arsitektur *native solver* awal berbasis `components.json` dan traversal Shadow DOM (`meowcad-*`) yang menjadi fondasi deteksi kuis modul.
 
 ### Perubahan pada Versi Ini (NetAcad Solver)
-- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.3` dan ikon baru.
+- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.4` dan ikon baru.
 - **Logika solver & Module Walker tetap sama dengan versi asli**, dengan satu perbaikan khusus: tab Step 1/2/3 (`tabs__nav-item-btn-inner`) sekarang diklik otomatis sampai semua step `is-visited`.
+- **Fix v1.0.4:** klik tab diarahkan ke label `.tabs__nav-item-btn-inner` (bukan hanya `<button>`), menunggu `is-visited` benar-benar muncul, dan mengulang lintas render Lit sampai semua step beres.
 - Menghapus pembukaan otomatis situs pihak ketiga saat pertama kali ekstensi di-install.
 - Mempertahankan seluruh fitur inti: Native Solver, AI fallback, Auto-Click, Solve All, Module Walker, dan Stealth Mode.
 

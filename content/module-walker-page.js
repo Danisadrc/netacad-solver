@@ -212,7 +212,7 @@ async function performNaturalStepScroll(pageView, token) {
 }
 
 /**
- * Returns true when a tab (or its wrapper/inner label) has already been visited.
+ * Returns true when a tab (button, inner label, or child) is already visited.
  */
 function isTabVisited(el) {
   if (!el) return false;
@@ -220,6 +220,8 @@ function isTabVisited(el) {
 
   const innerEls = deepHtmlSearch(el, '.tabs__nav-item-btn-inner', false, Infinity);
   if (innerEls.some(inner => inner.classList?.contains('is-visited'))) return true;
+
+  if (deepHtmlSearch(el, '.is-visited', false, Infinity).length > 0) return true;
 
   let current = el.parentElement;
   for (let depth = 0; current && depth < 3; depth++) {
@@ -229,63 +231,203 @@ function isTabVisited(el) {
   return false;
 }
 
-/**
- * Completes Tabs (`<tabs-view>`) by clicking every tab not yet `.is-visited`.
- * Supports both classic `tabs__nav-item-btn` buttons and the newer
- * `tabs__nav-item-btn-inner` Step 1/2/3 markup.
- */
-async function completeTabsComponent(comp, token) {
-  // Multiple passes: some steppers enable Step 2 only after Step 1 is visited,
-  // and re-render the tab buttons after each click.
-  for (let pass = 0; pass < 3; pass++) {
-    const tabEls = deepHtmlSearch(
-      comp,
-      [
-        'button.tabs__nav-item-btn',
-        'button.tabs__nav-item-btn-inner',
-        '.tabs__nav-item-btn-inner',
-        'button.js-tabs-nav-item-btn-click',
-        '[role="tab"]'
-      ].join(', '),
-      false,
-      Infinity
+/** Resolves the real tab button for a label / child element. */
+function resolveTabButton(el) {
+  if (!el) return null;
+  if (el.matches?.('button, [role="tab"]')) return el;
+  return closestAcrossShadow(el, 'button, [role="tab"]') ||
+    (el.matches?.('.tabs__nav-item-btn-inner') ? el : null);
+}
+
+/** Collects every step-tab button on the page, across Shadow DOM and iframes. */
+function collectTabButtons(root = document) {
+  const found = deepHtmlSearch(
+    root,
+    [
+      'button.tabs__nav-item-btn',
+      'button.js-tabs-nav-item-btn-click',
+      '[role="tab"]',
+      '.tabs__nav-item-btn-inner'
+    ].join(', '),
+    false,
+    Infinity
+  );
+
+  const buttons = [];
+  const seen = new Set();
+
+  for (const el of found) {
+    const button = resolveTabButton(el);
+    if (!button || seen.has(button) || !button.isConnected) continue;
+
+    // Only touch tabs that belong to a tabs component, so unrelated shell
+    // tabs (course navigation, dialogs) are never clicked.
+    const hasTabClass = button.matches?.(
+      '.tabs__nav-item-btn, .js-tabs-nav-item-btn-click, .tabs__nav-item-btn-inner'
     );
+    const inTabsComponent = !!closestAcrossShadow(
+      button,
+      'tabs-view, .tabs, [role="tablist"]'
+    );
+    if (!hasTabClass && !inTabsComponent) continue;
 
-    const seen = new Set();
-    let clickedAny = false;
+    seen.add(button);
+    buttons.push(button);
+  }
 
-    for (const tabEl of tabEls) {
-      if (shouldAbort(token)) return;
+  return buttons;
+}
 
-      // The inner span may be the click target, but the real button/[role=tab]
-      // is usually its ancestor (also across nested Shadow DOM).
-      const clickTarget = closestAcrossShadow(tabEl, 'button, [role="tab"]') || tabEl;
-      if (!clickTarget || seen.has(clickTarget)) continue;
-      seen.add(clickTarget);
+/** Finds the panel controlled by a tab (works across Shadow DOM). */
+function findTabPanel(button) {
+  const panelId = button.getAttribute?.('aria-controls');
+  if (panelId) {
+    try {
+      const byId = deepHtmlSearch(document, `#${CSS.escape(panelId)}`);
+      if (byId) return byId;
+    } catch (e) { }
+  }
 
-      // Do not stop on isComponentComplete(comp): Adapt can mark the component
-      // complete before all Step 1/2/3 tabs have actually been visited.
-      if (isTabVisited(clickTarget)) continue;
+  const host = closestAcrossShadow(button, 'tabs-view, .component, .tabs') || button.parentElement;
+  if (!host) return null;
 
-      if (!safeClick(clickTarget)) continue;
-      clickedAny = true;
-      await abortableSleep(350, token);
+  return deepHtmlSearch(
+    host,
+    '.tabs__content, .tabs__content-item.is-active, .tabs__content-item.isSelected, [role="tabpanel"]'
+  );
+}
 
-      // Bring the opened tab panel into view so Adapt records the visit.
-      const panel = deepHtmlSearch(
-        comp,
-        '.tabs__content, .tabs__content-item.is-active, .tabs__content-item:not([hidden])'
-      );
-      if (panel && typeof panel.scrollIntoView === 'function') {
-        try {
-          panel.scrollIntoView({ behavior: 'auto', block: 'center' });
-        } catch (e) { }
-      }
+/**
+ * Dispatches a realistic mouse/pointer sequence then a click.
+ * Some Cisco Lit steppers only react to events on the inner label.
+ */
+function dispatchTabClick(el) {
+  if (!el) return;
+  const mouseOpts = { bubbles: true, cancelable: true, composed: true, view: window, button: 0 };
+
+  try {
+    el.dispatchEvent(new PointerEvent('pointerdown', {
+      ...mouseOpts, pointerId: 1, pointerType: 'mouse', isPrimary: true
+    }));
+  } catch (e) { }
+  try { el.dispatchEvent(new MouseEvent('mousedown', mouseOpts)); } catch (e) { }
+  try {
+    el.dispatchEvent(new PointerEvent('pointerup', {
+      ...mouseOpts, pointerId: 1, pointerType: 'mouse', isPrimary: true
+    }));
+  } catch (e) { }
+  try { el.dispatchEvent(new MouseEvent('mouseup', mouseOpts)); } catch (e) { }
+
+  try {
+    if (typeof el.click === 'function') el.click();
+    else el.dispatchEvent(new MouseEvent('click', mouseOpts));
+  } catch (e) { }
+}
+
+async function waitForTabVisited(button, timeoutMs, token) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (shouldAbort(token)) return false;
+    if (isTabVisited(button)) return true;
+    await abortableSleep(120, token);
+  }
+  return isTabVisited(button);
+}
+
+/**
+ * Clicks one step tab and waits until it is really marked `.is-visited`.
+ * Tries the inner label first (as a real user click would), then the button.
+ */
+async function activateTabButton(button, token) {
+  if (!button?.isConnected || isForbiddenWalkerElement(button)) return false;
+
+  const label = button.querySelector?.('.tabs__nav-item-btn-inner') || button;
+
+  try {
+    label.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+  } catch (e) { }
+  await abortableSleep(120, token);
+  if (shouldAbort(token)) return false;
+
+  dispatchTabClick(label);
+  await abortableSleep(150, token);
+
+  // Bring the opened panel into view so the visit gets registered.
+  const panel = findTabPanel(button);
+  if (panel) {
+    try {
+      panel.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+    } catch (e) { }
+  }
+
+  if (await waitForTabVisited(button, 900, token)) {
+    await abortableSleep(200, token);
+    return true;
+  }
+
+  // Fallback: click the button itself. Lit may have re-rendered after the
+  // first click, so only do this when the original node is still mounted.
+  if (button.isConnected && label !== button) {
+    dispatchTabClick(button);
+    const fallbackPanel = findTabPanel(button);
+    if (fallbackPanel) {
+      try {
+        fallbackPanel.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+      } catch (e) { }
+    }
+  }
+
+  const visited = await waitForTabVisited(button, 1200, token);
+  await abortableSleep(200, token);
+  return visited;
+}
+
+/**
+ * Visits every not-yet-visited tab / Step 1-2-3 stepper on the page.
+ * Re-queries the DOM on every pass because Lit re-renders the buttons after
+ * each selection, and some steppers only enable the next step after the
+ * previous one is marked visited.
+ */
+async function completeAllTabs(token) {
+  let buttons = collectTabButtons(document);
+
+  // Tabs can render lazily; wait briefly if a tabs host exists.
+  if (buttons.length === 0 && deepHtmlSearch(document, 'tabs-view, .component.tabs, .tabs')) {
+    const start = Date.now();
+    while (Date.now() - start < 2500 && !shouldAbort(token)) {
       await abortableSleep(200, token);
+      buttons = collectTabButtons(document);
+      if (buttons.length > 0) break;
+    }
+  }
+
+  if (buttons.length === 0) return;
+
+  for (let pass = 0; pass < 4; pass++) {
+    if (shouldAbort(token)) return;
+
+    const pending = collectTabButtons(document).filter(btn => !isTabVisited(btn));
+    if (pending.length === 0) return;
+
+    let activated = 0;
+    for (const button of pending) {
+      if (shouldAbort(token)) return;
+      if (!button.isConnected || isTabVisited(button)) continue;
+      if (await activateTabButton(button, token)) {
+        activated++;
+      }
     }
 
-    if (!clickedAny) break;
-    if (!(await abortableSleep(300, token))) return;
+    if (activated === 0) break;
+    if (!(await abortableSleep(350, token))) return;
+  }
+
+  const remaining = collectTabButtons(document).filter(btn => !isTabVisited(btn));
+  if (remaining.length > 0) {
+    console.warn(
+      'NetAcad Solver: some step tabs could not be marked as visited:',
+      remaining.map(btn => (btn.textContent || '').replace(/\s+/g, ' ').trim())
+    );
   }
 }
 
@@ -583,19 +725,13 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       return res;
     }
 
-    // Step B: Complete interactive widgets, syntax checkers, videos, and in-module quizzes
-    const tabsHosts = new Set(deepHtmlSearch(pageView, 'tabs-view, .component.tabs', false, Infinity));
-    // Also catch tabs that use the newer Step 1/2/3 markup without a tabs-view host.
-    const tabInnerEls = deepHtmlSearch(pageView, '.tabs__nav-item-btn-inner', false, Infinity);
-    for (const inner of tabInnerEls) {
-      const host = closestAcrossShadow(inner, 'tabs-view, .component.tabs') ||
-        closestAcrossShadow(inner, '.tabs') ||
-        closestAcrossShadow(inner, '.component, article-view, block-view');
-      if (host) tabsHosts.add(host);
-    }
-    for (const tabs of tabsHosts) {
-      if (shouldAbort(token)) break;
-      await completeTabsComponent(tabs, token);
+    // Step B: Visit every Step 1/2/3 tab, then complete interactive widgets,
+    // syntax checkers, videos, and in-module quizzes.
+    await completeAllTabs(token);
+    if (shouldAbort(token)) {
+      const res = { allComplete: false, remainingCount: 0, aborted: true };
+      sendDone(res);
+      return res;
     }
 
     const genericInteractiveList = deepHtmlSearch(
