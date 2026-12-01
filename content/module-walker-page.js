@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.0.6';
+const WALKER_VERSION = '1.0.8';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -247,7 +247,6 @@ function collectTabButtons(root = document) {
     [
       'button.tabs__nav-item-btn',
       'button.js-tabs-nav-item-btn-click',
-      '[role="tab"]',
       '.tabs__nav-item-btn-inner'
     ].join(', '),
     false,
@@ -685,6 +684,14 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     window.location.href
   );
 
+  // Course content lives in the authoring-resources iframe on the new NetAcad
+  // player. The top LMS shell also exposes page-view/tab components, so
+  // walking it would click Course Outline / Resources and break the module.
+  if (window === window.top) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: skipping top frame; course content is in a child frame`);
+    return null;
+  }
+
   const getWalkTarget = () => ({
     appRoot: document.querySelector('app-root'),
     pageView: deepHtmlSearch(document, 'page-view'),
@@ -707,23 +714,20 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       appRoot: !!target.appRoot,
       pageView: !!target.pageView,
       tabs: target.tabs,
+      labels: collectTabButtons(document)
+        .map(btn => (btn.textContent || '').replace(/\s+/g, ' ').trim())
+        .slice(0, 10),
       topFrame: window === window.top
     }
   );
-
-  // The outer LMS shell may have an <app-root>, but course content lives in
-  // the authoring-resources iframe. Never walk the shell itself.
-  if (window === window.top && !target.pageView && target.tabs === 0) {
-    console.log(`NetAcad Solver v${WALKER_VERSION}: skipping top frame (course content not here)`);
-    return null;
-  }
 
   if (!target.appRoot && !target.pageView && target.tabs === 0) {
     console.log(`NetAcad Solver v${WALKER_VERSION}: no course content in this frame, skipping`);
     return null;
   }
 
-  // Deduplicate resent walkId pings
+  // Deduplicate resent walkId pings only after this frame is confirmed to
+  // contain course content, so a frame that was still loading can retry.
   if (walkId && processedWalkIds.has(walkId)) {
     console.log(`NetAcad Solver v${WALKER_VERSION}: duplicate walkId ignored`, walkId);
     return null;
