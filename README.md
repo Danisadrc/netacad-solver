@@ -1,4 +1,4 @@
-# NetAcad Solver `v1.0.2`
+# NetAcad Solver `v1.0.3`
 
 > Chrome Extension (**Manifest V3**) untuk membantu mengerjakan kuis latihan modul hingga Checkpoint & Final Exam di **Cisco Networking Academy** (`*.netacad.com` & `*.netacad.net`).
 
@@ -39,6 +39,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 
 ### 5. Auto-Complete Module (Module Walker)
 - Menelusuri halaman modul satu per satu secara otomatis, menjalankan solver di tiap halaman, lalu lanjut ke halaman berikutnya.
+- **Tab Step 1/2/3 (`tabs__nav-item-btn-inner`) diklik otomatis** sampai semua step `is-visited` — termasuk saat komponen tabs sudah ditandai complete.
 - Bisa dihentikan kapan saja lewat tombol **Stop Module Walker** atau `Esc`.
 
 ### 6. Mode Stealth / Panic Button (`Alt + H`)
@@ -89,7 +90,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 ## Struktur Proyek
 
 ```text
-├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.2)
+├── manifest.json                 # Konfigurasi Manifest V3 (v1.0.3)
 ├── background/
 │   └── background.js             # Service Worker: client API AI & interceptor components.json
 ├── content/
@@ -125,8 +126,8 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 - **MeowCad** — Basis arsitektur *native solver* awal berbasis `components.json` dan traversal Shadow DOM (`meowcad-*`) yang menjadi fondasi deteksi kuis modul.
 
 ### Perubahan pada Versi Ini (NetAcad Solver)
-- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.2` dan ikon baru.
-- **Logika solver & Module Walker 100% sama dengan versi asli** — hanya tampilan, nama, dan ikon yang diubah.
+- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.0.3` dan ikon baru.
+- **Logika solver & Module Walker tetap sama dengan versi asli**, dengan satu perbaikan khusus: tab Step 1/2/3 (`tabs__nav-item-btn-inner`) sekarang diklik otomatis sampai semua step `is-visited`.
 - Menghapus pembukaan otomatis situs pihak ketiga saat pertama kali ekstensi di-install.
 - Mempertahankan seluruh fitur inti: Native Solver, AI fallback, Auto-Click, Solve All, Module Walker, dan Stealth Mode.
 

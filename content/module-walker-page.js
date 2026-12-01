@@ -212,20 +212,80 @@ async function performNaturalStepScroll(pageView, token) {
 }
 
 /**
+ * Returns true when a tab (or its wrapper/inner label) has already been visited.
+ */
+function isTabVisited(el) {
+  if (!el) return false;
+  if (el.classList?.contains('is-visited')) return true;
+
+  const innerEls = deepHtmlSearch(el, '.tabs__nav-item-btn-inner', false, Infinity);
+  if (innerEls.some(inner => inner.classList?.contains('is-visited'))) return true;
+
+  let current = el.parentElement;
+  for (let depth = 0; current && depth < 3; depth++) {
+    if (current.classList?.contains('is-visited')) return true;
+    current = current.parentElement;
+  }
+  return false;
+}
+
+/**
  * Completes Tabs (`<tabs-view>`) by clicking every tab not yet `.is-visited`.
+ * Supports both classic `tabs__nav-item-btn` buttons and the newer
+ * `tabs__nav-item-btn-inner` Step 1/2/3 markup.
  */
 async function completeTabsComponent(comp, token) {
-  const tabBtns = deepHtmlSearch(
-    comp,
-    'button.tabs__nav-item-btn, button.js-tabs-nav-item-btn-click, [role="tab"]',
-    false,
-    Infinity
-  );
-  for (const tabBtn of tabBtns) {
-    if (shouldAbort(token) || isComponentComplete(comp)) break;
-    if (tabBtn.classList?.contains('is-visited')) continue;
-    safeClick(tabBtn);
-    await abortableSleep(200, token);
+  // Multiple passes: some steppers enable Step 2 only after Step 1 is visited,
+  // and re-render the tab buttons after each click.
+  for (let pass = 0; pass < 3; pass++) {
+    const tabEls = deepHtmlSearch(
+      comp,
+      [
+        'button.tabs__nav-item-btn',
+        'button.tabs__nav-item-btn-inner',
+        '.tabs__nav-item-btn-inner',
+        'button.js-tabs-nav-item-btn-click',
+        '[role="tab"]'
+      ].join(', '),
+      false,
+      Infinity
+    );
+
+    const seen = new Set();
+    let clickedAny = false;
+
+    for (const tabEl of tabEls) {
+      if (shouldAbort(token)) return;
+
+      // The inner span may be the click target, but the real button/[role=tab]
+      // is usually its ancestor (also across nested Shadow DOM).
+      const clickTarget = closestAcrossShadow(tabEl, 'button, [role="tab"]') || tabEl;
+      if (!clickTarget || seen.has(clickTarget)) continue;
+      seen.add(clickTarget);
+
+      // Do not stop on isComponentComplete(comp): Adapt can mark the component
+      // complete before all Step 1/2/3 tabs have actually been visited.
+      if (isTabVisited(clickTarget)) continue;
+
+      if (!safeClick(clickTarget)) continue;
+      clickedAny = true;
+      await abortableSleep(350, token);
+
+      // Bring the opened tab panel into view so Adapt records the visit.
+      const panel = deepHtmlSearch(
+        comp,
+        '.tabs__content, .tabs__content-item.is-active, .tabs__content-item:not([hidden])'
+      );
+      if (panel && typeof panel.scrollIntoView === 'function') {
+        try {
+          panel.scrollIntoView({ behavior: 'auto', block: 'center' });
+        } catch (e) { }
+      }
+      await abortableSleep(200, token);
+    }
+
+    if (!clickedAny) break;
+    if (!(await abortableSleep(300, token))) return;
   }
 }
 
@@ -524,12 +584,18 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     }
 
     // Step B: Complete interactive widgets, syntax checkers, videos, and in-module quizzes
-    const tabsList = deepHtmlSearch(pageView, 'tabs-view, .component.tabs', false, Infinity);
-    for (const tabs of tabsList) {
+    const tabsHosts = new Set(deepHtmlSearch(pageView, 'tabs-view, .component.tabs', false, Infinity));
+    // Also catch tabs that use the newer Step 1/2/3 markup without a tabs-view host.
+    const tabInnerEls = deepHtmlSearch(pageView, '.tabs__nav-item-btn-inner', false, Infinity);
+    for (const inner of tabInnerEls) {
+      const host = closestAcrossShadow(inner, 'tabs-view, .component.tabs') ||
+        closestAcrossShadow(inner, '.tabs') ||
+        closestAcrossShadow(inner, '.component, article-view, block-view');
+      if (host) tabsHosts.add(host);
+    }
+    for (const tabs of tabsHosts) {
       if (shouldAbort(token)) break;
-      if (!isComponentComplete(tabs)) {
-        await completeTabsComponent(tabs, token);
-      }
+      await completeTabsComponent(tabs, token);
     }
 
     const genericInteractiveList = deepHtmlSearch(
