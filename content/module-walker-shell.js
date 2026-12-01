@@ -1,14 +1,14 @@
 import { isStealthModeActive, onStealthModeChange } from "./stealth-manager.js";
 
 const browser = chrome;
-const SHELL_VERSION = '1.1.2';
+const SHELL_VERSION = '1.1.3';
 
 const NON_MATERIAL_TITLE_REGEX =
   /\b(checkpoint\s*exam|final\s*exam|practice\s*final|packet\s*tracer\s*assessment|end\s*of\s*course\s*survey|my\s*knowledge\s*check)\b/i;
 
-const PAGE_WALK_TIMEOUT_MS = 90000;
+const PAGE_WALK_TIMEOUT_MS = 180000;
 const PAGE_WALK_RETRY_PING_MS = 3500;
-const CHAPTER_COMPLETE_POLL_MS = 4000;
+const CHAPTER_COMPLETE_POLL_MS = 6000;
 const MAX_CHAPTER_ATTEMPTS = 2;
 
 let initialized = false;

@@ -3,7 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.1.2';
+const WALKER_VERSION = '1.1.3';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -332,9 +332,17 @@ function findTabPanel(button) {
   const host = closestAcrossShadow(button, 'tabs-view, .component, .tabs') || button.parentElement;
   if (!host) return null;
 
+  // Prefer the panel that is actually active. Returning the outer
+  // `.tabs__content` wrapper would make every tab complete all panels again.
+  const activePanel = deepHtmlSearch(
+    host,
+    '.tabs__content-item.is-active, .tabs__content-item.isSelected, .tabs__content-item[aria-hidden="false"], [role="tabpanel"]:not([hidden])'
+  );
+  if (activePanel) return activePanel;
+
   return deepHtmlSearch(
     host,
-    '.tabs__content, .tabs__content-item.is-active, .tabs__content-item.isSelected, [role="tabpanel"]'
+    '.tabs__content-item.is-active, .tabs__content-item.isSelected, [role="tabpanel"], .tabs__content'
   );
 }
 
@@ -503,6 +511,16 @@ async function openLabLinks(token) {
  */
 async function completeContentIn(root, token) {
   if (!root || shouldAbort(token)) return;
+
+  const componentCount = deepHtmlSearch(root, '.component', false, Infinity).length;
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: content sweep`,
+    {
+      root: root.tagName?.toLowerCase() || 'unknown',
+      className: String(root.className || '').slice(0, 80),
+      components: componentCount
+    }
+  );
 
   const genericInteractiveList = deepHtmlSearch(
     root,
@@ -791,11 +809,11 @@ async function completeModuleQuizzes(pageView, token) {
   }
 
   // Check Your Understanding often uses the same Start button outside an
-  // adaptive-start-screen-view. Click any visible Start/Begin button that
-  // belongs to a quiz host before looking for Solve buttons.
+  // adaptive-start-screen-view. Match any visible Start/Begin button so we do
+  // not depend on a specific class name.
   const genericStartButtons = deepHtmlSearch(
     pageView,
-    'div.start-button.start[role="button"], .start-button, button.start-button, [role="button"][class*="start"]',
+    'button, [role="button"], .start-button',
     false,
     Infinity
   );
@@ -805,10 +823,10 @@ async function completeModuleQuizzes(pageView, token) {
     if (closestAcrossShadow(btn, 'adaptive-start-screen-view')) continue;
 
     const text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-    if (text && !/^(start|begin|start\s+(quiz|activity|assessment)|begin\s+(quiz|activity))\b/i.test(text)) continue;
+    if (!/^(start|begin)\b/i.test(text)) continue;
 
     processedQuizStartButtons.add(btn);
-    console.log(`NetAcad Solver v${WALKER_VERSION}: clicking quiz start`, text || '(no text)');
+    console.log(`NetAcad Solver v${WALKER_VERSION}: clicking quiz start`, text);
     safeClick(btn);
     startedCount++;
     await abortableSleep(900, token);
