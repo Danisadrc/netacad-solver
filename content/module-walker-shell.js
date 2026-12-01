@@ -1,6 +1,7 @@
 import { isStealthModeActive, onStealthModeChange } from "./stealth-manager.js";
 
 const browser = chrome;
+const SHELL_VERSION = '1.0.7';
 
 const NON_MATERIAL_TITLE_REGEX =
   /\b(checkpoint\s*exam|final\s*exam|practice\s*final|packet\s*tracer\s*assessment|end\s*of\s*course\s*survey|my\s*knowledge\s*check)\b/i;
@@ -258,6 +259,10 @@ function requestIframeWalk(walkId, chapterTitle, runToken) {
 
     const sendWalk = () => {
       if (settled || shouldAbort(runToken)) return;
+      console.log(
+        `NetAcad Solver v${SHELL_VERSION}: sending WALK_CURRENT_PAGE`,
+        { walkId, chapterTitle, url: window.location.href }
+      );
       try {
         browser.runtime.sendMessage({
           type: 'WALK_CURRENT_PAGE',
@@ -274,11 +279,20 @@ function requestIframeWalk(walkId, chapterTitle, runToken) {
     // Resend once after 3.5s in case iframe was still finishing initial module load
     resendTimer = setTimeout(() => {
       if (!settled && !shouldAbort(runToken)) {
+        console.log(
+          `NetAcad Solver v${SHELL_VERSION}: resending WALK_CURRENT_PAGE (no reply yet)`,
+          walkId
+        );
         sendWalk();
       }
     }, PAGE_WALK_RETRY_PING_MS);
 
     timeoutTimer = setTimeout(() => {
+      console.log(
+        `NetAcad Solver v${SHELL_VERSION}: PAGE_WALK_DONE timed out`,
+        walkId,
+        `${PAGE_WALK_TIMEOUT_MS}ms`
+      );
       finish({ walkId, timedOut: true, allComplete: false, remainingCount: -1 });
     }, PAGE_WALK_TIMEOUT_MS);
 
@@ -322,7 +336,16 @@ export function stopModuleWalker(reason = '', silent = false, broadcastStop = tr
 
 export async function startModuleWalker() {
   if (window !== window.top) return;
-  if (isWalking) return;
+
+  console.log(
+    `NetAcad Solver v${SHELL_VERSION}: startModuleWalker called`,
+    { isWalking, url: window.location.href }
+  );
+
+  if (isWalking) {
+    console.log(`NetAcad Solver v${SHELL_VERSION}: walker already running`);
+    return;
+  }
 
   const runToken = ++activeRunToken;
   isWalking = true;
@@ -335,6 +358,14 @@ export async function startModuleWalker() {
     updateWalkerStorage(true, 'Memeriksa Course Outline...');
 
     const outlineReady = await ensureOutlineOpen(runToken);
+    console.log(
+      `NetAcad Solver v${SHELL_VERSION}: outline ready`,
+      outlineReady,
+      {
+        tree: !!document.querySelector('#course-outline [role="tree"]'),
+        nodes: document.querySelectorAll('#course-outline button[id^="node-button-"][role="treeitem"]').length
+      }
+    );
     if (shouldAbort(runToken)) return;
 
     if (!outlineReady) {
@@ -345,6 +376,16 @@ export async function startModuleWalker() {
     }
 
     const target = findTargetMaterialModule();
+    console.log(
+      `NetAcad Solver v${SHELL_VERSION}: target module`,
+      {
+        error: target.error,
+        alreadyComplete: target.alreadyComplete,
+        id: target.moduleBtn?.id,
+        title: (target.moduleBtn?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+        percentage: target.moduleBtn ? getModulePercentage(target.moduleBtn) : null
+      }
+    );
     if (target.error) {
       updateWalkerStorage(false, target.error);
       showWalkerToast('Auto-Complete Module', target.error);
@@ -360,6 +401,10 @@ export async function startModuleWalker() {
 
     const moduleId = target.moduleBtn.id;
     const initialChapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
+    console.log(
+      `NetAcad Solver v${SHELL_VERSION}: chapters loaded`,
+      initialChapters.length
+    );
     if (shouldAbort(runToken)) return;
 
     if (initialChapters.length === 0) {
@@ -371,20 +416,34 @@ export async function startModuleWalker() {
 
     while (!shouldAbort(runToken)) {
       const liveModuleBtn = document.getElementById(moduleId);
-      if (!liveModuleBtn || !isMaterialModuleButton(liveModuleBtn)) break;
+      if (!liveModuleBtn || !isMaterialModuleButton(liveModuleBtn)) {
+        console.log(`NetAcad Solver v${SHELL_VERSION}: module button gone or no longer material; stopping`);
+        break;
+      }
 
       if (getModulePercentage(liveModuleBtn) >= 100) {
+        console.log(`NetAcad Solver v${SHELL_VERSION}: module reached 100%; stopping`);
         break;
       }
 
       const chapters = await ensureModuleExpandedAndGetChapters(moduleId, runToken);
-      if (shouldAbort(runToken) || chapters.length === 0) break;
+      if (shouldAbort(runToken) || chapters.length === 0) {
+        console.log(
+          `NetAcad Solver v${SHELL_VERSION}: chapter list empty; stopping`,
+          { aborted: shouldAbort(runToken), chapters: chapters.length }
+        );
+        break;
+      }
 
       const totalCount = chapters.length;
       const completedCount = chapters.filter(isChapterCompleted).length;
       const nextChapter = chapters.find(ch => !isChapterCompleted(ch) && !skippedChapters.has(ch.id));
 
       if (!nextChapter) {
+        console.log(
+          `NetAcad Solver v${SHELL_VERSION}: no incomplete chapter left`,
+          { totalCount, completedCount, skipped: [...skippedChapters] }
+        );
         break;
       }
 
@@ -397,10 +456,23 @@ export async function startModuleWalker() {
       const statusMsg = `Walking ${shortLabel} (${completedCount + 1}/${totalCount})...`;
       updateWalkerStorage(true, statusMsg);
       showWalkerToast('Auto-Complete Module', statusMsg);
+      console.log(
+        `NetAcad Solver v${SHELL_VERSION}: walking chapter`,
+        {
+          chapterId,
+          chapterTitle,
+          shortLabel,
+          attempts,
+          completedCount,
+          totalCount,
+          active: isChapterActive(nextChapter)
+        }
+      );
 
       // Navigate to the chapter if not already active (or on retry to ensure focus)
       if (!isChapterActive(nextChapter) || attempts > 1) {
         nextChapter.click();
+        console.log(`NetAcad Solver v${SHELL_VERSION}: clicked chapter`, chapterId);
         if (!(await abortableSleep(900, runToken))) break;
       } else {
         if (!(await abortableSleep(250, runToken))) break;
@@ -408,6 +480,11 @@ export async function startModuleWalker() {
 
       const walkId = `walk-${runToken}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const walkRes = await requestIframeWalk(walkId, chapterTitle, runToken);
+      console.log(
+        `NetAcad Solver v${SHELL_VERSION}: iframe walk result`,
+        walkId,
+        walkRes
+      );
       if (shouldAbort(runToken) || walkRes?.aborted) break;
 
       // Poll up to 4s for sidebar icon to sync to `img[alt="completed"]` via xAPI + GraphQL
@@ -482,6 +559,10 @@ export function initModuleWalkerShell() {
       } else if (action === 'STOP_MODULE_WALKER') {
         stopModuleWalker('Module Walker stopped.', false, false);
       } else if (action === 'PAGE_WALK_DONE') {
+        console.log(
+          `NetAcad Solver v${SHELL_VERSION}: PAGE_WALK_DONE received`,
+          { pendingWalkId, walkId: req.walkId, payload: req }
+        );
         if (pendingWalkResolver && (!pendingWalkId || req.walkId === pendingWalkId)) {
           const resolveFn = pendingWalkResolver;
           pendingWalkResolver = null;
