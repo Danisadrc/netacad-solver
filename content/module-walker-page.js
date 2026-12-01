@@ -3,6 +3,7 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
+const WALKER_VERSION = '1.0.5';
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -401,13 +402,24 @@ async function completeAllTabs(token) {
     }
   }
 
-  if (buttons.length === 0) return;
+  if (buttons.length === 0) {
+    if (deepHtmlSearch(document, 'tabs-view, .component.tabs, .tabs')) {
+      console.log(`NetAcad Solver v${WALKER_VERSION}: tab host found, but no step tab buttons matched`);
+    }
+    return;
+  }
+
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: step tabs found`,
+    buttons.length,
+    '(visited:', buttons.filter(isTabVisited).length + ')'
+  );
 
   for (let pass = 0; pass < 4; pass++) {
     if (shouldAbort(token)) return;
 
     const pending = collectTabButtons(document).filter(btn => !isTabVisited(btn));
-    if (pending.length === 0) return;
+    if (pending.length === 0) break;
 
     let activated = 0;
     for (const button of pending) {
@@ -423,6 +435,10 @@ async function completeAllTabs(token) {
   }
 
   const remaining = collectTabButtons(document).filter(btn => !isTabVisited(btn));
+  const total = collectTabButtons(document).length;
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: step tabs ${total - remaining.length}/${total} marked visited`
+  );
   if (remaining.length > 0) {
     console.warn(
       'NetAcad Solver: some step tabs could not be marked as visited:',
@@ -798,6 +814,12 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 export function initModuleWalkerPage() {
   if (initialized) return;
   initialized = true;
+
+  console.log(
+    `NetAcad Solver v${WALKER_VERSION}: page walker loaded in`,
+    window === window.top ? 'top frame' : 'course iframe',
+    window.location.href
+  );
 
   // Emergency shortcut: Escape inside iframe stops both page worker and shell orchestrator
   window.addEventListener('keydown', (e) => {

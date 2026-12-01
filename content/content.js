@@ -29,7 +29,16 @@ const processedOpenTextButtons = new WeakSet();
 const processedTableOptions = new WeakSet();
 const processedFillBlankOptions = new WeakSet();
 
+const isAuthOrLoginFrame = () => {
+  const host = (window.location.hostname || '').toLowerCase();
+  const path = (window.location.pathname || '').toLowerCase();
+  return host.startsWith('auth.') || host.startsWith('id.') ||
+    /(^|\/)(login|signin|auth|sso)(\/|$)/.test(path);
+};
+
 browser.runtime.onMessage.addListener(async (request) => {
+  if (isAuthOrLoginFrame()) return;
+
   if (request?.componentsUrl && typeof request.componentsUrl === 'string' && !componentUrls.includes(request.componentsUrl)) {
     componentUrls.push(request.componentsUrl);
     await setComponents(request.componentsUrl);
