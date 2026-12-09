@@ -1,4 +1,4 @@
-# NetAcad Solver `v1.1.3`
+﻿# NetAcad Solver `v1.2.2`
 
 > Chrome Extension (**Manifest V3**) untuk membantu mengerjakan kuis latihan modul hingga Checkpoint & Final Exam di **Cisco Networking Academy** (`*.netacad.com` & `*.netacad.net`).
 
@@ -40,9 +40,23 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 ### 5. Auto-Complete Module (Module Walker)
 - Menelusuri halaman modul satu per satu secara otomatis, menjalankan solver di tiap halaman, lalu lanjut ke halaman berikutnya.
 - **Tab Step 1/2/3 (`tabs__nav-item-btn-inner`) diklik otomatis** sampai semua step `is-visited` — termasuk saat komponen tabs sudah ditandai complete.
+- **Lab / Activity cukup di-*tap*, bukan diunduh:** setiap blok Lab, Packet Tracer, atau Activity yang belum `is-complete` diaktifkan kontrol peluncurannya (klik), jadi LMS tetap mengirim *launch*/xAPI dan modul mencapai 100%. Link **file** (`*.pdf`, `*.pka`, `download`) dibatalkan lewat `preventDefault` sehingga tidak ada unduhan; link **lab player** yang memang `target="_blank"` dibiarkan terbuka di tabnya sendiri seperti klik manual, tanpa memindahkan halaman modul yang sedang ditelusuri.
 - Bisa dihentikan kapan saja lewat tombol **Stop Module Walker** atau `Esc`.
 
-### 6. Mode Stealth / Panic Button (`Alt + H`)
+### 6. Auto-Answer Check Your Understanding (CYU)
+- Setiap blok **Check Your Understanding** di dalam modul diselesaikan otomatis penuh: **klik Start/Resume → jawab semua soal → Submit/Check → tutup feedback → klik Continue/Close di layar hasil**.
+- Sumber jawaban berlapis: **Native** (`components.json`) → **key `components.json` dicocokkan per opsi** → tombol **Solve** yang ter-inject → **AI** (`letter-only`, jika API Key tersedia) → **opsi generik** (radio / `role=radio` / baris `.mcq__item`) → *paksa state native* (`checked` + event `input`/`change`) sebagai upaya terakhir.
+- **Opsi benar-benar terpilih.** Klik dilakukan berurutan pada **label → baris opsi → `input`**; kalau player mengabaikan semuanya, `checked` disetel lewat native setter dan event `change` dikirim, sehingga tombol Submit yang tadinya `disabled` aktif.
+- **Setiap soal di-submit.** Tombol Submit/Check **ditunggu sampai aktif** (player baru mengaktifkannya setelah jawaban diterima), lalu diklik sekali per soal. Sebelumnya tombol yang masih `disabled` disaring keluar dari daftar kandidat, sehingga soal sudah terisi tapi tidak pernah terkirim.
+- **Ritme jawab → submit → lanjut per soal.** Setelah submit, panel feedback ditutup (Continue/Next), lalu solver menunggu sampai **soal berikutnya benar-benar termuat** sebelum menjawab — identitas soal dihitung dari teks pertanyaan + label opsi, jadi panel feedback tidak dianggap "soal baru".
+- **Deteksi tidak bergantung nama komponen:** kuis yang sudah terbuka tetap dikenali walau tidak ada judul "Check Your Understanding" dan tidak memakai `<mcq-view>` (fallback ke `lib-assessment-player` / `assessment-player` / grup radio).
+- **Tidak menyerah sebelum soal render:** setelah Start, solver menunggu sampai 20 detik selama shell player masih terpasang; kalau Start sama sekali tidak bereaksi, penantian dipotong setelah 3 detik.
+- **Watchdog setelah walk:** kuis yang baru muncul beberapa detik setelah Start diklik tetap dijawab (maks. 5 menit, jalan di semua frame lewat flag `chrome.storage`). Watchdog otomatis berhenti saat walker dimatikan.
+- Tidak bergantung pada toggle **Solve & Copy Buttons**: CYU tetap dijawab walau tombol Solve tidak di-inject.
+- **Loop guard:** hitungan percobaan disimpan per halaman (`sessionStorage`) dan hanya bertambah saat memang ada soal/hasil/tombol Start yang bisa dikerjakan. Setelah 3 percobaan gagal, CYU dilewati dan dicatat di console — walker tidak lagi berputar-putar di halaman yang sama.
+- Bisa dimatikan lewat toggle **Auto-Answer CYU** di popup.
+
+### 7. Mode Stealth / Panic Button (`Alt + H`)
 - Menyembunyikan atau menampilkan seluruh tombol **Solve/Copy** dan kotak **AI Toast** secara instan di seluruh frame (baik LMS Shell React di luar maupun iframe `Course content` di dalam).
 - Tetap menyapu dan menyembunyikan tombol baru secara otomatis saat berpindah bab di SPA (`<page-view>`).
 
@@ -79,6 +93,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 1. **Kuis Latihan Modul (Native Mode):**
    - Buka popup ekstensi, pastikan **Solve & Copy Buttons** aktif dan **AI Mode** mati.
    - Klik tombol **Solve** di soal, gunakan `Ctrl + Hover`, atau klik **Solve All** di popup.
+   - **Auto-Complete Module** sekarang juga menjawab **Check Your Understanding** secara otomatis (toggle **Auto-Answer CYU**, aktif secara bawaan).
 2. **Checkpoint / Final Exam (AI Mode):**
    - Buka popup → klik ikon **Settings (⚙)** → pilih **AI Provider**, **Model**, masukkan **API Key**, lalu atur **AI Answer Mode** (pilih **`letter-only`** agar fitur *Auto-Click* aktif).
    - Klik **Save Settings**, nyalakan **AI Mode**, lalu klik **Solve** atau **Solve All**.
@@ -90,7 +105,7 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 ## Struktur Proyek
 
 ```text
-├── manifest.json                 # Konfigurasi Manifest V3 (v1.1.3)
+├── manifest.json                 # Konfigurasi Manifest V3 (v1.2.2)
 ├── background/
 │   └── background.js             # Service Worker: client API AI & interceptor components.json
 ├── content/
@@ -103,6 +118,8 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 │   ├── ai-toaster.js             # Jendela toast mengambang (draggable) di window.top
 │   ├── stealth-manager.js        # Pengelola Stealth Mode (Alt + H) lintas frame
 │   ├── solve-all-engine.js       # Engine Auto-Solve & Auto-Advance Loop + fast-path
+│   ├── cyu-solver.js             # Auto-jawab Check Your Understanding (start → jawab → submit → tutup hasil)
+│   ├── module-files.js           # Tap kontrol Lab/Activity di halaman (tanpa unduh / tab baru)
 │   ├── module-walker-shell.js    # Orchestrator Auto-Complete Module di LMS shell
 │   └── module-walker-page.js     # Penelusuran halaman modul (page walker)
 ├── popup/
@@ -138,6 +155,29 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 - **v1.1.1:** tab diklik ulang walau sudah `is-visited` (flag lama bisa nyangkut), status sukses dicek dari `isSelected`/`aria-selected`, dan isi panel tiap tab diselesaikan sebelum pindah step.
 - **v1.1.2:** klik tombol Start pada Check Your Understanding sebelum mencari jawaban, dan buka link lab/Packet Tracer yang membuka tab baru di akhir walk (maks. 5 link per halaman).
 - **v1.1.3:** panel tab aktif dipilih dengan benar (tidak lagi menyelesaikan seluruh panel berulang kali), tombol Start dicari berdasarkan teks pada semua button/role=button, timeout page walk dinaikkan ke 180 detik, dan polling sidebar ke 6 detik.
+- **v1.2.0 (CYU auto-answer):** menambah `content/cyu-solver.js` yang menuntaskan siklus **Check Your Understanding** end-to-end: deteksi blok CYU, klik **Start/Resume**, jawab semua soal (native `components.json` → tombol Solve ter-inject → AI `letter-only` → blind fallback), klik **Submit/Check** per soal, tutup modal feedback, lalu klik **Continue/Close/Return** di layar hasil hingga blok benar-benar `is-complete`. Ditambah **attempt registry** per halaman (`sessionStorage`, maks. 3 percobaan) sehingga CYU yang gagal tidak lagi membuat walker scroll berulang-ulang di halaman yang sama; klik tombol **Start** di luar blok CYU sekarang diabaikan; sweep kuis generik dilewati bila CYU tidak selesai; `window.netacadNativeQuestions` diperbaiki agar tetap sinkron (referensi array tidak lagi diganti saat re-scan); toggle baru **Auto-Answer CYU** di popup.
+- **v1.2.0 (lab + quiz lanjutan):**
+  - **Modul lab sekarang benar-benar terbuka filenya.** *(Diganti di v1.2.2: file tidak lagi dimuat di tab background karena Chrome mengunduhnya — sekarang cukup di-tap di halaman.)* `content/module-files.js` mengumpulkan link file pada blok **Lab / Packet Tracer / Activity** (PDF diprioritaskan), mengklik link-nya tanpa memindahkan tab modul (`preventDefault`), lalu meminta service worker membuka file aslinya di **tab background** yang ditutup kembali setelah ±9 detik. Handler `OPEN_BACKGROUND_TAB` ditambahkan di `background.js`.
+  - **Kuis yang cuma "terbuka" sekarang dijawab.** Deteksi scope diperluas (fallback ke `lib-assessment-player` / `assessment-player` dan grup radio walau tanpa judul CYU / `<mcq-view>`), matching `components.json` dicocokkan langsung per teks opsi, ditambah pass **opsi generik** (radio / `role=radio` / label Adapt), batas pass dinaikkan ke 30, dan layar hasil dicari juga di level `document` supaya bisa ditutup.
+  - **Watchdog CYU** berjalan di semua frame selama 5 menit setelah walk (flag `chrome.storage.local.cyuArmedUntil`, dipulihkan `loader.js`), jadi kuis yang muncul terlambat atau di dalam iframe tetap dijawab.
+  - `isInsideScope` kini menembus batas iframe, `meowcad-solve` dikirim `composed`, dan waktu tunggu xAPI setelah membuka file lab dinaikkan ke 2 detik.
+- **v1.2.1 (kuis benar-benar dipilih & di-submit):**
+  - **Pemilihan opsi dipaksa lewat event native.** Banyak player NetAcad/Adapt hanya mendengarkan `change` pada `input`-nya; klik pada `label` (apalagi yang tidak punya `for=` atau berada di shadow root lain) tidak pernah sampai ke handler-nya, jadi tombol Submit tetap `disabled` dan kuis seolah "tidak memilih". Sekarang `selectOptionGroup()` mencoba **label → baris opsi → `input`**, lalu menyetel `checked` lewat *native setter* dan mengirim `input` + `change` (`bubbles` + `composed`) sebagai upaya terakhir.
+  - **Submit bisa diklik ulang per soal.** Sebelumnya tombol Submit yang sudah pernah diklik dikunci permanen (`WeakSet`), sehingga soal ke-2 dan seterusnya tidak pernah di-submit. Sekarang memakai `WeakMap` + jeda 1,5 detik dan satu submit per pass, jadi ritme **jawab → submit → lanjut** berjalan untuk setiap soal.
+  - **Layar feedback ditutup.** Setelah Submit, tombol **Continue/Next** pada panel feedback (baik di dalam maupun di samping host soal) diklik otomatis supaya soal berikutnya benar-benar dimuat.
+  - **Tidak menyerah sebelum soal muncul.** Setelah Start diklik, solver menunggu hingga **20 detik** selama shell player masih terpasang (dulu hanya 5 detik, sehingga artikel sudah ditandai `is-complete` saat soal belum sempat render dan kuis dilewati selamanya). Jika klik Start tidak memunculkan apa pun, penantian dipotong setelah 3 detik.
+  - **Attempt registry hanya memakan jatah saat ada yang bisa dikerjakan.** Scope yang masih loading (belum ada soal, hasil, player, atau tombol Start) *defer* tanpa menambah hitungan, dan scope yang sudah selesai dicatat di `finishedScopes` agar tidak dibuka ulang. Ini menghilangkan kuarantina dini sekaligus loop buka-jawab berulang.
+  - Deteksi "selesai" tidak lagi berhenti di `article-view.is-complete` (NetAcad menandainya begitu assessment **dilihat**): selama masih ada soal atau layar hasil, soal tetap dijawab. Diagnostik `CYU diagnostics` menampilkan jumlah opsi, kelas opsi, dan daftar tombol saat kuis macet.
+- **v1.2.2 (lab cukup di-tap & submit benar-benar per soal):**
+  - **Lab tidak lagi diunduh.** `content/module-files.js` ditulis ulang: tidak ada lagi `chrome.tabs.create` / `OPEN_BACKGROUND_TAB` (handler-nya dihapus dari `background.js`) yang dulu memuat URL file sehingga Chrome mengunduh PDF/PKA. Sekarang blok **Lab / Packet Tracer / Activity** yang belum `is-complete` dicari kontrol peluncurannya (link file, link ber-`download`, tombol Open/Launch), lalu di-**tap** dengan `preventDefault` pada fase *capture* untuk link file — handler LMS + statement xAPI tetap jalan, tetapi tidak ada unduhan. Link lab player yang `target="_blank"` (bukan file) dibiarkan terbuka di tabnya sendiri seperti klik manual.
+  - **`openLabLinks()` (Ctrl/Cmd-click) dihapus** dari page walker. Fungsi itu membuka tab untuk semua link `target="_blank"` (termasuk file) sehingga memicu unduhan dan membuat tab walker kehilangan fokus.
+  - **Submit tidak lagi disaring saat `disabled`.** `findSubmitButtons()` tetap mengumpulkan tombol Submit/Check yang belum aktif, lalu `waitForSubmitButton()` melakukan polling sampai player mengaktifkannya (maks. 3 detik) sebelum mengklik. Inilah penyebab utama "soal terisi tapi tidak pernah ter-submit": tombol yang masih `disabled` dulu dibuang dari kandidat, jadi solver tidak pernah menunggu dan langsung menyerah.
+  - **Satu submit per soal, dengan identitas soal yang stabil.** `questionKey()` dibangun dari teks pertanyaan + label opsi (bukan seluruh isi host), sehingga panel feedback tidak dikira soal baru. `submitCounts` + `lastSubmittedKey` mencegah submit ganda, tetapi tetap mengizinkan **satu retry** bila klik pertama diabaikan player (tidak ada feedback yang muncul).
+  - **Menunggu soal berikutnya benar-benar termuat.** `advanceAfterSubmit()` menutup feedback (Continue di dalam host → panel feedback → footer), lalu mem-polling sampai `questionKey()` berubah atau layar hasil muncul (maks. 4,5 detik). Tombol `Next` footer hanya diklik sekali supaya soal berikutnya tidak terlewat pada kuis carousel.
+  - **Kuis yang belum pernah dibuka tidak lagi dilewati.** `article-view.is-complete` dipasang NetAcad begitu assessment **dilihat**, jadi scope dengan tombol **Start/Resume** yang masih menunggu dianggap *belum* selesai (`isScopeDone()`). Sebelumnya `isScopeFinished()` membuat kuis yang belum di-Start langsung dianggap selesai dan tidak pernah dijawab.
+  - **Nudge event native.** Bila Submit masih `disabled` padahal opsi sudah terpilih, `input`/`change` dikirim ulang ke input yang `checked` agar state internal player ikut sinkron.
+  - **Dialog konfirmasi submit** ("Are you sure…?") ikut dijawab (`confirmSubmitPrompt`), dan tombol `Reset`/`Retry`/`Show Answer`/`Submit Final Exam` tetap diblokir oleh daftar larangan.
+  - Diagnostik `CYU diagnostics` kini menampilkan `question`, `submitButtons` (termasuk status `disabled`), dan `feedback`; budget satu sweep CYU dinaikkan ke **120 detik** dan timeout page walk ke **240 detik**.
 - Menghapus pembukaan otomatis situs pihak ketiga saat pertama kali ekstensi di-install.
 - Mempertahankan seluruh fitur inti: Native Solver, AI fallback, Auto-Click, Solve All, Module Walker, dan Stealth Mode.
 

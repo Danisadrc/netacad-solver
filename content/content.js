@@ -546,7 +546,9 @@ const setIsReady = () => {
 };
 
 const main = async () => {
-  questions = [];
+  // Keep the same array instance: `window.netacadNativeQuestions` is exposed
+  // for other modules (cyu-solver.js) and must stay live across re-runs.
+  questions.length = 0;
   await setQuestionSections();
   setQuestionElements();
   initClickListeners();

@@ -1,29 +1,62 @@
 (async () => {
-    const srcStealth = chrome.runtime.getURL('content/stealth-manager.js');
-    const srcContent = chrome.runtime.getURL('content/content.js');
-    const srcUI = chrome.runtime.getURL('content/ui-manager.js');
-    const srcToaster = chrome.runtime.getURL('content/ai-toaster.js');
-    const srcWalkerShell = chrome.runtime.getURL('content/module-walker-shell.js');
-    const srcWalkerPage = chrome.runtime.getURL('content/module-walker-page.js');
-    
-    const { initStealthMode } = await import(srcStealth);
-    initStealthMode();
+    const VERSION = '1.2.2';
+    const url = (path) => chrome.runtime.getURL(path);
 
-    await import(srcToaster);
-    const { registerUIUpdater } = await import(srcContent);
-    const { initUiManager, updateQuestions } = await import(srcUI);
+    // Each module is imported defensively: one broken/missing file must never
+    // stop the rest of the extension (this is what silently killed the Module
+    // Walker when a new file was added before the extension was reloaded).
+    const load = async (path, label) => {
+        try {
+            return await import(url(path));
+        } catch (err) {
+            console.error(`NetAcad Solver v${VERSION}: failed to load ${label} (${path})`, err);
+            return null;
+        }
+    };
 
-    // Initialize UI Manager and connect it to content updates
-    initUiManager();
-    registerUIUpdater((questions) => {
-        updateQuestions(questions);
-    });
+    const stealth = await load('content/stealth-manager.js', 'stealth manager');
+    stealth?.initStealthMode?.();
 
-    // Initialize Auto-Complete Module (Orchestrator in top shell, Worker in Course content iframe)
-    if (window === window.top) {
-        const { initModuleWalkerShell } = await import(srcWalkerShell);
-        initModuleWalkerShell();
+    await load('content/ai-toaster.js', 'AI toaster');
+
+    const content = await load('content/content.js', 'native solver');
+    const ui = await load('content/ui-manager.js', 'UI manager');
+
+    if (ui && content) {
+        ui.initUiManager();
+        content.registerUIUpdater?.((questions) => {
+            ui.updateQuestions(questions);
+        });
     }
-    const { initModuleWalkerPage } = await import(srcWalkerPage);
-    initModuleWalkerPage();
+
+    // Auto-Complete Module: orchestrator in the LMS shell, worker in the
+    // Course content iframe.
+    if (window === window.top) {
+        const shell = await load('content/module-walker-shell.js', 'module walker shell');
+        shell?.initModuleWalkerShell?.();
+    }
+
+    const page = await load('content/module-walker-page.js', 'module walker page');
+    if (page?.initModuleWalkerPage) {
+        page.initModuleWalkerPage();
+    } else {
+        console.error(`NetAcad Solver v${VERSION}: Module Walker page worker unavailable — reload the extension.`);
+    }
+
+    // Auto-answer CYU: every frame starts its own watchdog when the tab was
+    // armed by the Module Walker. This is what answers quizzes that open in a
+    // nested frame after "Start" was clicked.
+    const cyu = await load('content/cyu-solver.js', 'CYU solver');
+    if (cyu?.resumeCyuWatchdogFromStorage) {
+        cyu.resumeCyuWatchdogFromStorage();
+        try {
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area !== 'local' || !changes.cyuArmedUntil) return;
+                const until = Number(changes.cyuArmedUntil.newValue || 0);
+                if (until > Date.now()) cyu.startCyuWatchdog?.({ until });
+            });
+        } catch (e) { }
+    }
+
+    console.log(`NetAcad Solver v${VERSION}: loader ready (${window === window.top ? 'top frame' : 'course iframe'})`);
 })();

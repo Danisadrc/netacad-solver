@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "NetAcad Solver",
   "description": "NetAcad quiz assistant — native solver + AI fallback.",
-  "version": "1.1.3",
+  "version": "1.2.2",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -53,6 +53,8 @@
         "content/ai-auto-clicker.js",
         "content/stealth-manager.js",
         "content/solve-all-engine.js",
+        "content/cyu-solver.js",
+        "content/module-files.js",
         "content/module-walker-shell.js",
         "content/module-walker-page.js"
       ],

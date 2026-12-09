@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // UI Elements
     const aiToggle = document.getElementById('toggle-ai');
     const autoSolveToggle = document.getElementById('toggle-auto-solve');
+    const cyuToggle = document.getElementById('toggle-cyu');
     const btnSolveAll = document.getElementById('btn-solve-all');
     const btnSolveAllIcon = document.getElementById('btn-solve-all-icon');
     const btnSolveAllLabel = btnSolveAll?.querySelector('.btn-solve-all-label');
@@ -128,10 +129,11 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     chrome.storage.local.get(
-        ['autoSolveEnabled', 'aiModeEnabled', 'stealthMode', 'isSolvingAll', 'solveAllStatus', 'isWalkingModule', 'walkerStatus', 'apiKey', 'aiProvider', 'aiModel', 'responseLogic'],
+        ['autoSolveEnabled', 'aiModeEnabled', 'cyuAutoSolve', 'stealthMode', 'isSolvingAll', 'solveAllStatus', 'isWalkingModule', 'walkerStatus', 'apiKey', 'aiProvider', 'aiModel', 'responseLogic'],
         (result) => {
             if (autoSolveToggle) autoSolveToggle.checked = result.autoSolveEnabled ?? false;
             if (aiToggle) aiToggle.checked = result.aiModeEnabled ?? false;
+            if (cyuToggle) cyuToggle.checked = result.cyuAutoSolve ?? true;
             updateStealthIndicator(!!result.stealthMode);
             updateSolveAllUi(!!result.isSolvingAll, result.solveAllStatus || '');
             updateWalkerUi(!!result.isWalkingModule, result.walkerStatus || '');
@@ -249,6 +251,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const enabled = autoSolveToggle.checked;
         chrome.storage.local.set({ autoSolveEnabled: enabled });
         broadcast('TOGGLE_IN_PAGE_BUTTONS', enabled);
+    });
+
+    cyuToggle?.addEventListener('change', () => {
+        chrome.storage.local.set({ cyuAutoSolve: cyuToggle.checked });
     });
 
     // ── Solve All / Stop Solving Action ──

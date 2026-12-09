@@ -3,7 +3,71 @@ import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.1.3';
+const WALKER_VERSION = '1.2.2';
+
+/**
+ * The CYU solver is loaded lazily on purpose. A static import meant that a
+ * single missing/404 module (e.g. extension not reloaded after a manifest
+ * change) killed this whole file, so the Module Walker never initialised.
+ */
+let cyuSolverPromise = null;
+
+async function loadCyuSolver() {
+  if (cyuSolverPromise) return cyuSolverPromise;
+
+  cyuSolverPromise = (async () => {
+    const hrefs = [];
+    try { hrefs.push(browser.runtime.getURL('content/cyu-solver.js')); } catch (e) { }
+    try { hrefs.push(new URL('./cyu-solver.js', import.meta.url).href); } catch (e) { }
+
+    for (const href of hrefs) {
+      try {
+        const mod = await import(href);
+        if (mod?.solveCheckYourUnderstandings) return mod;
+      } catch (err) {
+        console.warn(`NetAcad Solver v${WALKER_VERSION}: CYU module not loadable from ${href}`, err?.message || err);
+      }
+    }
+
+    console.warn(
+      `NetAcad Solver v${WALKER_VERSION}: running without the CYU solver. ` +
+      'Reload the extension in chrome://extensions so content/cyu-solver.js is registered.'
+    );
+    return null;
+  })();
+
+  const mod = await cyuSolverPromise;
+  if (!mod) cyuSolverPromise = null;
+  return mod;
+}
+
+/** Local copy of the CYU-block test, so the walker never depends on the import. */
+function looksLikeCyuContainer(el) {
+  if (!el) return false;
+  const block = closestAcrossShadow(el, 'block-view, [sgpulse-type="block"], .block, article-view');
+  if (!block) return false;
+  if (/check\s*your\s*understanding|quick\s*check|knowledge\s*check/i.test(block.textContent || '')) return true;
+
+  const article = closestAcrossShadow(el, 'article-view');
+  return !!(article && deepHtmlSearch(article, 'adaptive-start-screen-view, assessmentresults-view', false, Infinity).length);
+}
+
+/* ─── CYU auto-answer arming ────────────────────────────────────────────────
+ * The actual watchdog lives in `cyu-solver.js` so every frame can run it.
+ * Clicking "Start" often mounts the assessment a few seconds later, after the
+ * walker already moved on, so answering must continue after the walk.
+ */
+async function armCyuWatchdog(maxMs) {
+  const solver = await loadCyuSolver();
+  if (!solver?.startCyuWatchdog) return;
+  solver.setCyuWatchdogBusyCheck?.(() => isPageWalking);
+  solver.armCyuAutoSolve(maxMs);
+}
+
+async function disarmCyuWatchdog() {
+  const solver = await loadCyuSolver();
+  solver?.disarmCyuAutoSolve?.();
+}
 
 const FORBIDDEN_WALKER_SELECTOR = [
   'a.download-file',
@@ -32,7 +96,6 @@ let abortRequested = false;
 let activeWalkToken = 0;
 const processedWalkIds = new Set();
 const processedQuizStartButtons = new WeakSet();
-const openedLabHrefs = new Set();
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -436,73 +499,60 @@ async function activateTabButton(button, token) {
   return selected;
 }
 
-/**
- * Opens lab / Packet Tracer links that normally open in a new browser tab.
- * These are deliberately skipped by the safety guard elsewhere, so this runs
- * as an explicit, opt-in step at the end of a page walk.
- */
-async function openLabLinks(token) {
-  const candidates = deepHtmlSearch(document, 'a[href], button, [role="link"]', false, Infinity);
-  let opened = 0;
+/* ─── module files (Lab / Activity) ──────────────────────────────────────── */
 
-  for (const el of candidates) {
-    if (shouldAbort(token)) return;
-    if (opened >= 5) break;
+let moduleFilesPromise = null;
 
-    const tag = el.tagName?.toLowerCase() || '';
-    if (tag === 'button' && (el.type === 'submit' || el.disabled)) continue;
+async function loadModuleFiles() {
+  if (moduleFilesPromise) return moduleFilesPromise;
 
-    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-    if (!text || text.length > 200) continue;
+  moduleFilesPromise = (async () => {
+    const hrefs = [];
+    try { hrefs.push(browser.runtime.getURL('content/module-files.js')); } catch (e) { }
+    try { hrefs.push(new URL('./module-files.js', import.meta.url).href); } catch (e) { }
 
-    const href = el.getAttribute?.('href') || '';
-    const target = el.getAttribute?.('target') || '';
-    const looksLab = /\blabs?\b|packet\s*tracer|packet[-_ ]?tracer/i.test(text) ||
-      /\blabs?\b|packet[-_ ]?tracer/i.test(href);
-    const looksLaunch = target === '_blank' ||
-      /\b(launch|open|start|access|begin|go\s*to)\b/i.test(text);
-
-    if (!looksLab || !looksLaunch) continue;
-    if (/\.(pka|pkt|pdf|zip|docx?|pptx?)(\?|#|$)/i.test(href)) continue;
-    if (/^javascript:/i.test(href)) continue;
-
-    const key = href || `${tag}:${text}`;
-    if (openedLabHrefs.has(key)) continue;
-    openedLabHrefs.add(key);
-
-    console.log(
-      `NetAcad Solver v${WALKER_VERSION}: opening lab link`,
-      { text, href, target }
-    );
-
-    try {
-      el.scrollIntoView?.({ behavior: 'auto', block: 'center' });
-    } catch (e) { }
-
-    try {
-      // Ctrl/Cmd-click opens the lab in a background tab so this tab keeps
-      // running the walker instead of being throttled in the background.
-      el.dispatchEvent(new MouseEvent('click', {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        view: window,
-        button: 0,
-        ctrlKey: true,
-        metaKey: true
-      }));
-      opened++;
-    } catch (e) {
+    for (const href of hrefs) {
       try {
-        el.click();
-        opened++;
-      } catch (e2) { }
+        const mod = await import(href);
+        if (mod?.openModuleFiles) return mod;
+      } catch (err) {
+        console.warn(`NetAcad Solver v${WALKER_VERSION}: module-files not loadable from ${href}`, err?.message || err);
+      }
     }
 
-    await abortableSleep(700, token);
-  }
+    console.warn(
+      `NetAcad Solver v${WALKER_VERSION}: running without the module file opener. ` +
+      'Reload the extension in chrome://extensions so content/module-files.js is registered.'
+    );
+    return null;
+  })();
 
-  console.log(`NetAcad Solver v${WALKER_VERSION}: lab links opened`, opened);
+  const mod = await moduleFilesPromise;
+  if (!mod) moduleFilesPromise = null;
+  return mod;
+}
+
+/**
+ * Taps (in place) the launch control of every Lab / Activity block so NetAcad
+ * records the activity as viewed. Nothing is downloaded and no tab is opened:
+ * the real work lives in `module-files.js`.
+ */
+async function openModuleFiles(root, token) {
+  if (!root) return 0;
+
+  const mod = await loadModuleFiles();
+  if (!mod) return 0;
+
+  const result = await mod.openModuleFiles({
+    root,
+    ctx: {
+      isAbort: () => shouldAbort(token),
+      wait: (ms) => abortableSleep(ms, token),
+      log: (msg, data) => console.log(`NetAcad Solver v${WALKER_VERSION}: ${msg}`, data ?? '')
+    }
+  });
+
+  return result?.opened || 0;
 }
 
 /**
@@ -772,13 +822,63 @@ async function completeVideoComponent(comp, token) {
  */
 async function completeModuleQuizzes(pageView, token) {
   // Check for incomplete assessment articles or quiz components
-  const quizHosts = deepHtmlSearch(
+  let quizHosts = deepHtmlSearch(
     pageView,
     'article-view.abs, mcq-view, matching-view, object-matching-view, association-view, ordering-view, adaptive-start-screen-view',
     false,
     Infinity
   );
-  if (quizHosts.length === 0) return;
+
+  // Dedicated Check Your Understanding pass: Start -> answer -> Submit ->
+  // close the result screen -> verify `.is-complete`. It runs independently of
+  // the injected Solve buttons, so a CYU can never stall the walker again.
+  let cyuResult = { handled: 0, completed: 0, blocked: 0 };
+  try {
+    const cyuSolver = await loadCyuSolver();
+    if (cyuSolver) {
+      cyuResult = await cyuSolver.solveCheckYourUnderstandings({
+        root: pageView,
+        ctx: {
+          isAbort: () => shouldAbort(token),
+          wait: (ms) => abortableSleep(ms, token),
+          log: (msg, data) => console.log(`NetAcad Solver v${WALKER_VERSION}: ${msg}`, data ?? '')
+        }
+      });
+    }
+  } catch (err) {
+    console.warn('NetAcad Solver: CYU solver failed', err);
+  }
+
+  if (shouldAbort(token)) return;
+
+  if (cyuResult.handled > 0) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: CYU sweep`, {
+      handled: cyuResult.handled,
+      completed: cyuResult.completed,
+      blocked: cyuResult.blocked
+    });
+    // The DOM changed while the CYU was answered / closed, so refresh hosts.
+    quizHosts = deepHtmlSearch(
+      pageView,
+      'article-view.abs, mcq-view, matching-view, object-matching-view, association-view, ordering-view, adaptive-start-screen-view',
+      false,
+      Infinity
+    );
+  }
+
+  if (quizHosts.length === 0 && cyuResult.handled === 0) return;
+
+  // A CYU that could not be completed is quarantined for this page (cyu-solver
+  // keeps a per-page attempt registry). Do not pay the 6s button wait over and
+  // over again for it on every tab pass -- that is what looked like an endless
+  // scroll loop.
+  if ((cyuResult.handled > 0 || cyuResult.blocked > 0) && cyuResult.completed === 0) {
+    console.warn(
+      `NetAcad Solver v${WALKER_VERSION}: CYU not completed; skipping the generic quiz sweep to avoid a loop`,
+      cyuResult.blocked
+    );
+    return;
+  }
 
   // Skip if all assessment results are already complete
   const resultsViews = deepHtmlSearch(pageView, 'assessmentresults-view', false, Infinity);
@@ -824,6 +924,14 @@ async function completeModuleQuizzes(pageView, token) {
 
     const text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
     if (!/^(start|begin)\b/i.test(text)) continue;
+
+    // Only click Start buttons that actually belong to a Check Your
+    // Understanding block. A page-wide "Start" sweep also hit video/accordion
+    // controls and made the walker jump around on the CYU page.
+    if (!looksLikeCyuContainer(btn)) {
+      console.log(`NetAcad Solver v${WALKER_VERSION}: ignoring non-CYU start button`, text);
+      continue;
+    }
 
     processedQuizStartButtons.add(btn);
     console.log(`NetAcad Solver v${WALKER_VERSION}: clicking quiz start`, text);
@@ -913,6 +1021,7 @@ export function stopPageWalker() {
   abortRequested = true;
   activeWalkToken++;
   isPageWalking = false;
+  disarmCyuWatchdog().catch?.(() => { });
   stopSolveAllLoop('', true);
 }
 
@@ -1008,7 +1117,9 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
   const token = ++activeWalkToken;
   isPageWalking = true;
   abortRequested = false;
-  openedLabHrefs.clear();
+  loadModuleFiles()
+    .then((mod) => mod?.resetModuleFileHistory?.())
+    .catch?.(() => { });
 
   try {
     const pageView = await waitForPageReady(token);
@@ -1026,9 +1137,21 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       console.log(`NetAcad Solver v${WALKER_VERSION}: no page-view; continuing with tab sweep only`);
     }
 
+    const contentRoot = pageView || document;
+
     // Step A: Visit Step 1/2/3 tabs first. The natural scroll can take a long
     // time on content-heavy pages, and the shell may time out before tabs run.
     await completeAllTabs(token, { force: true });
+
+    // Step A2: Tap the Lab / Activity launch control immediately. A lab never
+    // completes until its launch control was activated, and waiting until the
+    // end of the walk meant a shell timeout could skip it entirely.
+    const earlyFiles = await openModuleFiles(contentRoot, token);
+    if (earlyFiles > 0) {
+      console.log(`NetAcad Solver v${WALKER_VERSION}: lab modules tapped early`, earlyFiles);
+      await abortableSleep(1200, token);
+    }
+
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
       sendDone(res);
@@ -1063,15 +1186,16 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     }
 
     // Step D: Complete interactive widgets, syntax checkers, videos, quizzes.
-    const contentRoot = pageView || document;
     await completeContentIn(contentRoot, token);
 
     // Step E: Final tab sweep in case quizzes unlocked further steps.
     await completeAllTabs(token);
 
-    // Step F: Open lab / Packet Tracer links last, so any new foreground tab
-    // cannot throttle the rest of the walk.
-    await openLabLinks(token);
+    // Step F: Tap the material lab / activity launch controls. NetAcad marks a
+    // Lab or Activity item as viewed only after its control was activated, so
+    // a lab module could never reach 100% without this. The tap stays on this
+    // page: nothing is downloaded and no new tab is opened.
+    const openedFiles = await openModuleFiles(contentRoot, token);
 
     if (shouldAbort(token)) {
       const res = { allComplete: false, remainingCount: 0, aborted: true };
@@ -1079,8 +1203,8 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
       return res;
     }
 
-    // Step C: Wait ~800ms for xAPI to record `.is-complete`, then report back
-    await abortableSleep(800, token);
+    // Step C: Wait for xAPI to record `.is-complete`, then report back
+    await abortableSleep(openedFiles > 0 ? 2000 : 800, token);
     const remainingCount = countRemainingIncompleteComponents(contentRoot);
     const result = {
       allComplete: remainingCount === 0,
@@ -1102,6 +1226,9 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     if (token === activeWalkToken) {
       isPageWalking = false;
     }
+    // Keep answering open assessments for a few minutes after the walk: an
+    // assessment player can mount long after Start was clicked.
+    armCyuWatchdog().catch?.(() => { });
   }
 }
 
@@ -1136,6 +1263,13 @@ export function initModuleWalkerPage() {
       stopPageWalker();
     }
   });
+
+  // Tell the CYU watchdog when a manual walk is running so both never fight
+  // over the same quiz DOM. The solver is imported lazily on purpose: a missing
+  // module must never break the page walker again.
+  loadCyuSolver()
+    .then((mod) => mod?.setCyuWatchdogBusyCheck?.(() => isPageWalking))
+    .catch(() => { });
 
   if (browser?.runtime?.id) {
     browser.runtime.onMessage.addListener((req) => {

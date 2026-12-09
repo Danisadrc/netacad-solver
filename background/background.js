@@ -130,6 +130,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return false;
     }
 
+    // Lab / Activity blocks are handled inside the page (`content/module-files.js`)
+    // by tapping the launch control in place. Files are never opened in a
+    // background tab: that made Chrome download the PDF/PKA instead of just
+    // marking the activity as viewed.
+
     const relayAction = request.type || request.action;
     if (
         relayAction === 'WALK_CURRENT_PAGE' ||
