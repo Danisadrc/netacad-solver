@@ -4,6 +4,21 @@
 
 Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa framework maupun bundler, serta dioptimalkan untuk arsitektur **hybrid Light DOM + nested Shadow DOM** dan **dual-frame SPA** pada platform NetAcad terbaru.
 
+> [!WARNING]
+> **Status fitur — baca dulu sebelum memakai.**
+> **Auto-Answer Check Your Understanding (CYU) masih BETA dan BELUM STABIL.** Fitur ini bisa berhenti di tengah kuis, melewati soal, atau meninggalkan kuis dalam keadaan setengah terjawab — terutama pada player NetAcad yang render-nya lambat atau memakai tipe soal non-pilihan-ganda. **Module Walker** juga masih BETA karena bergantung pada CYU. Native Solver, AI Assistant, Auto-Click, Solve All, dan Stealth Mode sudah stabil dipakai sehari-hari.
+> Rincian masalah yang masih terbuka ada di [Status, Batasan & Troubleshooting](#status-batasan--troubleshooting).
+
+| Fitur | Status | Catatan singkat |
+| :--- | :--- | :--- |
+| Native Solver (`components.json`) | ✅ **Stabil** | Sumber jawaban utama kuis latihan modul. |
+| AI Assistant + Visual Extractor | ✅ **Stabil** | Butuh API Key; kualitas jawaban tergantung model. |
+| Auto-Click jawaban AI (`letter-only`) | ✅ **Stabil** | Bergantung pada format balasan AI. |
+| Solve All (auto-solve & advance) | 🟡 **Cukup stabil** | Bisa meleset pada halaman dengan banyak soal sekaligus. |
+| Stealth Mode (`Alt + H`) | ✅ **Stabil** | — |
+| Module Walker (auto-complete modul) | 🟠 **BETA** | Bergantung pada CYU dan xAPI NetAcad yang lambat. |
+| **Auto-Answer CYU** | 🔴 **BELUM STABIL (BETA)** | Sering butuh pengawasan; lihat batasan di bawah. |
+
 ---
 
 ## Fitur Utama
@@ -37,13 +52,17 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 - **Jeda Aman Adaptif:** `180ms` (Native vertikal), `300ms` (Native carousel), dan `700ms` (AI Mode / Checkpoint / Final Exam).
 - **Safety Guards:** Tombol dinamis **Stop Solving** + indikator progres real-time di popup, pengaman anti-infinite loop, serta pemblokiran ketat tombol terlarang (`Reset`, `Retry`, `Show Answer`, `Skip`, `Skip All`, pill `Q1`, `Finish Exam`, `Submit Final Exam`, `Submit Assessment`, `Submit All`, `End Exam`, `Complete Exam`, `Turn In`).
 
-### 5. Auto-Complete Module (Module Walker)
+### 5. Auto-Complete Module (Module Walker) — 🟠 *BETA*
 - Menelusuri halaman modul satu per satu secara otomatis, menjalankan solver di tiap halaman, lalu lanjut ke halaman berikutnya.
 - **Tab Step 1/2/3 (`tabs__nav-item-btn-inner`) diklik otomatis** sampai semua step `is-visited` — termasuk saat komponen tabs sudah ditandai complete.
 - **Lab / Activity cukup di-*tap*, bukan diunduh:** setiap blok Lab, Packet Tracer, atau Activity yang belum `is-complete` diaktifkan kontrol peluncurannya (klik), jadi LMS tetap mengirim *launch*/xAPI dan modul mencapai 100%. Link **file** (`*.pdf`, `*.pka`, `download`) dibatalkan lewat `preventDefault` sehingga tidak ada unduhan; link **lab player** yang memang `target="_blank"` dibiarkan terbuka di tabnya sendiri seperti klik manual, tanpa memindahkan halaman modul yang sedang ditelusuri.
 - Bisa dihentikan kapan saja lewat tombol **Stop Module Walker** atau `Esc`.
 
-### 6. Auto-Answer Check Your Understanding (CYU)
+### 6. Auto-Answer Check Your Understanding (CYU) — 🔴 *BELUM STABIL (BETA)*
+
+> [!CAUTION]
+> Fitur ini **belum stabil**. Jangan mengandalkannya untuk menuntaskan kuis tanpa diawasi: selalu cek hasilnya di halaman modul dan pastikan setiap blok CYU benar-benar `is-complete`. Kalau macet, matikan toggle **Auto-Answer CYU**, selesaikan kuis manual, lalu reload halaman.
+
 - Setiap blok **Check Your Understanding** di dalam modul diselesaikan otomatis penuh: **klik Start/Resume → jawab semua soal → Submit/Check → tutup feedback → klik Continue/Close di layar hasil**.
 - Sumber jawaban berlapis: **Native** (`components.json`) → **key `components.json` dicocokkan per opsi** → tombol **Solve** yang ter-inject → **AI** (`letter-only`, jika API Key tersedia) → **opsi generik** (radio / `role=radio` / baris `.mcq__item`) → *paksa state native* (`checked` + event `input`/`change`) sebagai upaya terakhir.
 - **Opsi benar-benar terpilih.** Klik dilakukan berurutan pada **label → baris opsi → `input`**; kalau player mengabaikan semuanya, `checked` disetel lewat native setter dan event `change` dikirim, sehingga tombol Submit yang tadinya `disabled` aktif.
@@ -93,12 +112,47 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 1. **Kuis Latihan Modul (Native Mode):**
    - Buka popup ekstensi, pastikan **Solve & Copy Buttons** aktif dan **AI Mode** mati.
    - Klik tombol **Solve** di soal, gunakan `Ctrl + Hover`, atau klik **Solve All** di popup.
-   - **Auto-Complete Module** sekarang juga menjawab **Check Your Understanding** secara otomatis (toggle **Auto-Answer CYU**, aktif secara bawaan).
+   - **Auto-Complete Module** sekarang juga menjawab **Check Your Understanding** secara otomatis (toggle **Auto-Answer CYU**, aktif secara bawaan) — ⚠️ fitur ini **masih BETA / belum stabil**, awasi hasilnya dan cek apakah tiap blok CYU sudah `is-complete`.
 2. **Checkpoint / Final Exam (AI Mode):**
    - Buka popup → klik ikon **Settings (⚙)** → pilih **AI Provider**, **Model**, masukkan **API Key**, lalu atur **AI Answer Mode** (pilih **`letter-only`** agar fitur *Auto-Click* aktif).
    - Klik **Save Settings**, nyalakan **AI Mode**, lalu klik **Solve** atau **Solve All**.
 
 > **Catatan Privasi:** API Key hanya disimpan secara lokal di browser (`chrome.storage.local`) dan dikirim langsung ke endpoint provider AI pilihan Anda tanpa server perantara.
+
+---
+
+## Status, Batasan & Troubleshooting
+
+### Yang masih belum stabil (CYU & Module Walker)
+
+| # | Masalah | Penyebab / gejala | Dampak |
+| :--- | :--- | :--- | :--- |
+| 1 | Kuis berhenti di tengah jalan | Player butuh **> 3 detik** mengaktifkan Submit, solver lanjut ke pass berikutnya | Sisa soal tidak ter-submit |
+| 2 | Soal terlewati (carousel) | Tombol `Next` muncul sebelum soal berikutnya ter-mount | 1 soal tidak terjawab |
+| 3 | Hanya kuis pertama tuntas | Halaman memuat **beberapa blok CYU** sekaligus | Blok lain tetap kosong |
+| 4 | Tipe soal khusus tidak terisi | `matching`, `dropdownSelect`, `tableDropdown`, `fillBlanks` dengan markup tak dikenal | Submit tetap `disabled` |
+| 5 | Kuis tidak terdeteksi sama sekali | CYU di-**cross-origin iframe** atau player versi baru | Tidak ada jawaban otomatis |
+| 6 | Kuis dilewati setelah 3 kali | *Attempt registry* (`sessionStorage`) mengarantina scope yang gagal | Halaman itu dilewati sampai reload |
+| 7 | Walker berhenti sebelum halaman terakhir | xAPI NetAcad lambat menandai `is-complete`, atau timeout per halaman (240 detik) habis | Modul tidak 100% |
+
+### Kalau CYU macet — langkah cepat
+
+1. **Reload halaman modul** (`F5`). Registry percobaan disimpan per halaman, jadi reload memberi jatah 3 percobaan baru.
+2. Pastikan ekstensi sudah **di-reload di `chrome://extensions`** setelah update — content script lama masih memakai kode versi sebelumnya.
+3. Buka **DevTools → Console** dan cari log berawalan `NetAcad Solver v1.2.2:`.
+4. Kalau ada baris `CYU diagnostics {...}`, itu dump kondisi saat macet: lihat `submitButtons` (apakah `(disabled)`), `openQuestions`, `resultsVisible`, `feedback`, dan `optionCount`.
+5. Untuk sementara: matikan toggle **Auto-Answer CYU**, jawab kuis manual, lalu nyalakan lagi untuk halaman berikutnya.
+6. Kalau walker yang macet, tekan **`Esc`** (atau tombol **Stop Module Walker**) lalu jalankan ulang dari halaman itu.
+
+### Yang *tidak* akan dilakukan solver (sengaja)
+
+- Tidak pernah mengklik `Reset`, `Retry`, `Show Answer`, `Skip`, `Skip All`, `Finish Exam`, `Submit Final Exam`, `Submit Assessment`, `Submit All`, `End Exam`, `Complete Exam`, `Turn In`.
+- Tidak menyentuh **Checkpoint Exam**, **Final Exam**, **Practice Final**, maupun **Packet Tracer Assessment** lewat jalur CYU (dilewati berdasarkan judul halaman).
+- Tidak meng-unduh file lab (`*.pdf`, `*.pka`) — hanya men-*tap* kontrol peluncurannya.
+
+### Melaporkan bug CYU
+
+Sertakan: versi ekstensi (dari popup), URL halaman modul, isi baris `CYU diagnostics` dari Console, dan tipe soal yang gagal (pilihan ganda / matching / dropdown / isian).
 
 ---
 
@@ -118,8 +172,8 @@ Dibangun dengan **Vanilla JavaScript (ES Modules)**, HTML5, dan CSS3 tanpa frame
 │   ├── ai-toaster.js             # Jendela toast mengambang (draggable) di window.top
 │   ├── stealth-manager.js        # Pengelola Stealth Mode (Alt + H) lintas frame
 │   ├── solve-all-engine.js       # Engine Auto-Solve & Auto-Advance Loop + fast-path
-│   ├── cyu-solver.js             # Auto-jawab Check Your Understanding (start → jawab → submit → tutup hasil)
-│   ├── module-files.js           # Tap kontrol Lab/Activity di halaman (tanpa unduh / tab baru)
+│   ├── cyu-solver.js             # Auto-jawab Check Your Understanding (BETA — start → jawab → submit → tutup hasil)
+│   ├── module-files.js           # Tap kontrol Lab/Activity di halaman (tanpa unduh)
 │   ├── module-walker-shell.js    # Orchestrator Auto-Complete Module di LMS shell
 │   └── module-walker-page.js     # Penelusuran halaman modul (page walker)
 ├── popup/
@@ -143,7 +197,8 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 - **MeowCad** — Basis arsitektur *native solver* awal berbasis `components.json` dan traversal Shadow DOM (`meowcad-*`) yang menjadi fondasi deteksi kuis modul.
 
 ### Perubahan pada Versi Ini (NetAcad Solver)
-- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.1.3` dan ikon baru.
+- Rebranding penuh menjadi **NetAcad Solver** dengan versi `1.2.2` dan ikon baru.
+- **Catatan status:** Native Solver, AI Assistant, Auto-Click, Solve All, dan Stealth Mode sudah stabil. **Auto-Answer CYU dan Module Walker masih BETA** dan bisa berhenti di tengah kuis (lihat [Status, Batasan & Troubleshooting](#status-batasan--troubleshooting)).
 - **Logika solver & Module Walker tetap sama dengan versi asli**, dengan satu perbaikan khusus: tab Step 1/2/3 (`tabs__nav-item-btn-inner`) sekarang diklik otomatis sampai semua step `is-visited`.
 - **Fix v1.0.4:** klik tab diarahkan ke label `.tabs__nav-item-btn-inner` (bukan hanya `<button>`), menunggu `is-visited` benar-benar muncul, dan mengulang lintas render Lit sampai semua step beres.
 - **v1.0.5:** menambah log diagnostik (`NetAcad Solver v1.0.5: ...`) untuk memastikan page walker termuat dan tab Step 1/2/3 terdeteksi, serta mencegah content script login iframe (`auth.netacad.com`) mencoba fetch `components.json` (CORS noise).
@@ -178,6 +233,7 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
   - **Nudge event native.** Bila Submit masih `disabled` padahal opsi sudah terpilih, `input`/`change` dikirim ulang ke input yang `checked` agar state internal player ikut sinkron.
   - **Dialog konfirmasi submit** ("Are you sure…?") ikut dijawab (`confirmSubmitPrompt`), dan tombol `Reset`/`Retry`/`Show Answer`/`Submit Final Exam` tetap diblokir oleh daftar larangan.
   - Diagnostik `CYU diagnostics` kini menampilkan `question`, `submitButtons` (termasuk status `disabled`), dan `feedback`; budget satu sweep CYU dinaikkan ke **120 detik** dan timeout page walk ke **240 detik**.
+  - **Status jujur:** perbaikan di atas membuat *submit per soal* berjalan pada player standar (diuji dengan 6 skenario DOM sintetis), tetapi **CYU tetap BETA** — tipe soal khusus, kuis ganda dalam satu halaman, player yang sangat lambat, dan iframe cross-origin masih bisa membuat kuis berhenti di tengah. Selalu cek hasilnya manual.
 - Menghapus pembukaan otomatis situs pihak ketiga saat pertama kali ekstensi di-install.
 - Mempertahankan seluruh fitur inti: Native Solver, AI fallback, Auto-Click, Solve All, Module Walker, dan Stealth Mode.
 
