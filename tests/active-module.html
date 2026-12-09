@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Walker — mulai dari modul yang sedang dibuka</title>
+<style>
+  body { font: 14px/1.6 ui-sans-serif, system-ui, sans-serif; background:#0b1220; color:#e2e8f0; padding:24px; }
+  pre { background:#0f172a; padding:12px; border-radius:8px; }
+</style>
+<script>
+/* Stub `chrome` sebelum modul ekstensi di-import. */
+window.chrome = {
+  runtime: {
+    id: 'stub',
+    getURL: (p) => '/' + String(p).replace(/^\/+/, ''),
+    sendMessage: async () => ({ ok: false }),
+    onMessage: { addListener: () => { }, removeListener: () => { } },
+    lastError: null
+  },
+  storage: {
+    local: {
+      get: (k, cb) => { if (cb) { cb({}); return; } return Promise.resolve({}); },
+      set: (o, cb) => { if (cb) cb(); return Promise.resolve(); },
+      remove: () => Promise.resolve()
+    },
+    onChanged: { addListener: () => { } }
+  },
+  tabs: { query: (q, cb) => cb && cb([]), sendMessage: async () => ({}) }
+};
+</script>
+</head>
+<body>
+<!-- Course Outline tiruan: user sedang berada di Modul 3 bab 3.2 -->
+<div id="course-outline" role="tree">
+  <button id="node-button-1" role="treeitem" aria-expanded="false" aria-controls="grp-1">
+    <span class="nodeName">Module 1: Networking Today</span>
+    <span class="assignmentIcon" title="Assignment"></span>
+    <div class="progressBar" data-percentage="0"></div>
+  </button>
+  <div role="group" id="grp-1" class="subSection">
+    <div class="subModuleContainer">
+      <button id="submodule-button-1-1" role="treeitem"><span class="subModuleName">1.1.1 What is a Network</span></button>
+    </div>
+  </div>
+
+  <button id="node-button-2" role="treeitem" aria-expanded="true" aria-controls="grp-2">
+    <span class="nodeName">Module 2: Basic Switch and End Device Configuration</span>
+    <span class="assignmentIcon" title="Assignment"></span>
+    <div class="progressBar" data-percentage="0"></div>
+  </button>
+  <div role="group" id="grp-2" class="subSection">
+    <div class="subModuleContainer">
+      <button id="submodule-button-2-1" role="treeitem"><span class="subModuleName">2.1.1 Cisco IOS Access</span></button>
+    </div>
+  </div>
+
+  <button id="node-button-3" role="treeitem" aria-expanded="true" aria-controls="grp-3">
+    <span class="nodeName">Module 3: Protocols and Models</span>
+    <span class="assignmentIcon" title="Assignment"></span>
+    <div class="progressBar" data-percentage="40"></div>
+  </button>
+  <div role="group" id="grp-3" class="subSection">
+    <div class="subModuleContainer">
+      <button id="submodule-button-3-1" role="treeitem"><span class="subModuleName">3.1.1 The Rules</span></button>
+    </div>
+    <div class="subModuleContainer active">
+      <button id="submodule-button-3-2" role="treeitem"><span class="subModuleName">3.2.1 Network Protocols</span></button>
+    </div>
+  </div>
+
+  <button id="node-button-4" role="treeitem" aria-expanded="false" aria-controls="grp-4">
+    <span class="nodeName">Module 4: Physical Layer</span>
+    <span class="assignmentIcon" title="Assignment"></span>
+    <div class="progressBar" data-percentage="0"></div>
+  </button>
+  <div role="group" id="grp-4" class="subSection"></div>
+
+  <button id="node-button-9" role="treeitem" aria-expanded="false">
+    <span class="nodeName">Checkpoint Exam: Networking Basics</span>
+    <span class="assignmentIcon" title="Assignment"></span>
+  </button>
+</div>
+
+<h3>Hasil</h3>
+<pre id="log">menjalankan…</pre>
+
+<script type="module">
+  const out = [];
+  const say = (ok, name, extra = '') =>
+    out.push(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? ' (' + extra + ')' : ''}`);
+  const render = () => { document.getElementById('log').textContent = out.join('\n'); };
+
+  try {
+    const mod = await import('/content/module-walker-shell.js');
+
+    /* 1) Modul yang sedang dibuka (bab 3.2 aktif) harus menang. */
+    const active = mod.findActiveModuleButton();
+    say(active?.id === 'node-button-3', 'findActiveModuleButton menunjuk modul yang dibuka', active?.id);
+
+    /* 2) findTargetMaterialModule ikut mulai dari modul itu, bukan modul 2
+          yang sedang ter-expand di sidebar. */
+    const target = mod.findTargetMaterialModule();
+    say(target?.moduleBtn?.id === 'node-button-3',
+      'findTargetMaterialModule mulai dari modul aktif, bukan yang ter-expand',
+      target?.moduleBtn?.id);
+
+    /* 3) Tanpa penanda aktif: fallback ke modul yang ter-expand. */
+    document.querySelectorAll('.subModuleContainer.active').forEach((el) => el.classList.remove('active'));
+    document.querySelector('#node-button-3').setAttribute('aria-expanded', 'false');
+    const fallback = mod.findActiveModuleButton();
+    say(fallback?.id === 'node-button-2', 'fallback ke modul yang ter-expand', fallback?.id);
+
+    /* 4) Modul exam (bukan materi) tidak pernah dipilih. */
+    document.querySelector('#node-button-9').setAttribute('aria-expanded', 'true');
+    const examTarget = mod.findTargetMaterialModule();
+    say(examTarget?.moduleBtn?.id !== 'node-button-9',
+      'modul exam/knowledge check tidak dipilih', examTarget?.moduleBtn?.id || examTarget?.error);
+  } catch (e) {
+    say(false, 'import module-walker-shell gagal: ' + e.message);
+  }
+
+  render();
+  window.__FIXTURE_DONE__ = !out.some((l) => l.startsWith('FAIL'));
+</script>
+</body>
+</html>

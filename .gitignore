@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# test harness leftovers
+.tmp-harness/
+tests/.tmp/
+*.tmp
+
+# build / release artifacts
+dist/
+*.zip
+*.crx
+*.pem
+
+# OS junk
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# editors
+.vscode/
+.idea/
+*.swp

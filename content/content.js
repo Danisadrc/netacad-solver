@@ -1,5 +1,6 @@
 const browser = chrome;
 import { deepHtmlSearch, deepHtmlFindByTextContent } from "./domHelper.js";
+import { pace } from "./pacing.js";
 import "./visual-extractor.js";
 
 let isSuspendRunning = false;
@@ -122,7 +123,7 @@ const setQuestionSections = async (retryCount = 0) => {
 
   if (!isAtLeaseOneSet) {
     if (retryCount >= MAX_RETRIES) return;
-    await new Promise(resolve => setTimeout(resolve, 450));
+    await new Promise(resolve => setTimeout(resolve, pace(450)));
     return await setQuestionSections(retryCount + 1);
   }
 };
@@ -438,6 +439,15 @@ const initClickListeners = () => {
     processedQuestionElements.add(question.questionElement);
 
     question.questionElement.addEventListener('meowcad-solve', () => {
+      // Answer Bank (hasil RE components.json) mencocokkan opsi lewat TEKS,
+      // jadi tahan terhadap urutan opsi yang diacak per siswa. Jalur di bawah
+      // memakai index DOM (`_items[i]` ↔ input ke-i) yang menukar jawaban
+      // begitu NetAcad mengacak opsi — itulah yang membuat nilai jadi 25.
+      if (window.NACBank?.solveVisible) {
+        window.NACBank.solveVisible();
+        return;
+      }
+
       if (question.questionType === 'basic') {
         const component = components.find(c => c._id === question.id);
         if (!component) return;

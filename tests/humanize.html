@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Human presence — klik &amp; baca harus terlihat "manusia"</title>
+<style>
+  body { font: 14px/1.6 ui-sans-serif, system-ui, sans-serif; background:#0b1220; color:#e2e8f0; padding:24px; }
+  pre { background:#0f172a; padding:12px; border-radius:8px; white-space:pre-wrap; }
+  label { display:block; padding:10px; margin:8px 0; border:1px solid #1e293b; border-radius:8px; }
+  #filler { height: 3200px; background: linear-gradient(#0b1220, #111c33); }
+</style>
+<script>
+/* Stub `chrome` sebelum modul ekstensi di-import. */
+window.__store = {};
+window.__msgListeners = [];
+window.__posted = [];
+window.addEventListener('message', (ev) => {
+  if (ev.data && ev.data.source === 'NAC_HUMAN') window.__posted.push(ev.data);
+});
+window.chrome = {
+  runtime: {
+    id: 'stub',
+    getURL: (p) => '/' + String(p).replace(/^\/+/, ''),
+    getManifest: () => ({ version: '1.6.0' }),
+    sendMessage: async () => ({ ok: false }),
+    onMessage: {
+      addListener: (fn) => window.__msgListeners.push(fn),
+      removeListener: () => { }
+    },
+    lastError: null
+  },
+  storage: {
+    local: {
+      get: (k, cb) => { if (cb) { cb({}); return; } return Promise.resolve({}); },
+      set: (o, cb) => { Object.assign(window.__store, o); if (cb) cb(); return Promise.resolve(); },
+      remove: () => Promise.resolve()
+    },
+    onChanged: { addListener: () => { } }
+  },
+  tabs: { query: (q, cb) => cb && cb([]), sendMessage: async () => ({}) }
+};
+</script>
+</head>
+<body>
+
+<h3>Halaman tiruan NetAcad</h3>
+
+<label id="opt-a"><input type="radio" name="q1" value="a"> Option Alpha</label>
+<label id="opt-b"><input type="radio" name="q1" value="b"> Option Bravo</label>
+<label id="opt-c"><input type="radio" name="q1" value="c"> Option Charlie</label>
+
+<div id="filler"></div>
+<div id="bottom">akhir halaman</div>
+
+<h3>Hasil</h3>
+<pre id="log">menjalankan…</pre>
+
+<script type="module">
+  const out = [];
+  const say = (ok, name, extra = '') =>
+    out.push(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? ' (' + extra + ')' : ''}`);
+  const render = () => { document.getElementById('log').textContent = out.join('\n'); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /* Rekam urutan event pointer pada label yang diklik. */
+  const seen = [];
+  let pointerDetail = null;
+  for (const type of ['pointerover', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    document.getElementById('opt-b').addEventListener(type, (ev) => {
+      seen.push(type);
+      /* pointerdown = momen "jari menyentuh"; inilah yang membawa koordinat.
+         (Klik pada <label> meneruskan event ke <input> tanpa koordinat, jadi
+         yang diuji adalah event pointer, bukan click terakhir.) */
+      if (type === 'pointerdown') pointerDetail = { x: ev.clientX, y: ev.clientY, bubbles: ev.bubbles };
+    });
+  }
+
+  /* Rekam posisi scroll tertinggi selama `read()`. Sampling timer dipakai
+     karena di Chrome headless event `scroll` bisa digabung/ditunda, sehingga
+     pembacaan lewat event saja bisa melaporkan 0. */
+  let maxScroll = 0;
+  const scrollSampler = setInterval(() => {
+    maxScroll = Math.max(maxScroll, Math.round(window.scrollY || 0));
+  }, 40);
+
+  try {
+    const human = await import('/content/humanize.js');
+
+    /* 1) API tersedia setelah initHumanize(). */
+    human.initHumanize();
+    say(!!window.NACHuman?.click && !!window.NACHuman?.read,
+      'NACHuman memasang click() dan read()',
+      Object.keys(window.NACHuman || {}).join(','));
+
+    await wait(60);
+    say(window.__posted.some((m) => m.active === true),
+      'status "hadir" dikirim ke MAIN world saat init',
+      JSON.stringify(window.__posted[window.__posted.length - 1] || null));
+
+    /* 2) Klik menghasilkan urutan event lengkap + koordinat. */
+    const input = document.querySelector('#opt-b input');
+    const ok = window.NACHuman.click(document.getElementById('opt-b'));
+    say(ok === true, 'click() mengembalikan true');
+    say(input.checked === true, 'klik pada label mencentang radio (sinkron)',
+      String(input.checked));
+
+    const expected = ['pointerover', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+    const missing = expected.filter((t) => !seen.includes(t));
+    say(missing.length === 0, 'semua event pointer terkirim', missing.length ? 'hilang: ' + missing.join(',') : seen.join('→'));
+
+    const ordered = seen.indexOf('pointerdown') < seen.indexOf('pointerup') &&
+      seen.indexOf('pointerup') < seen.indexOf('click');
+    say(ordered, 'urutan down → up → click benar', seen.join('→'));
+
+    say(!!pointerDetail && pointerDetail.bubbles === true && pointerDetail.x > 0 && pointerDetail.y > 0,
+      'event pointerdown membawa koordinat layar (bukan 0,0)',
+      pointerDetail ? `${pointerDetail.x},${pointerDetail.y}` : 'tidak ada');
+
+    say(!window.__store.humanPresence || window.__store.humanPresence !== false,
+      'presence default AKTIF tanpa perlu setelan', JSON.stringify(window.__store.humanPresence ?? null));
+
+    /* 3) Membaca halaman: scroll bertahap, bukan lompat ke dasar. */
+    const beforeScrolls = window.NACHuman.stats().scrolls;
+    await window.NACHuman.read({ maxMs: 1200 });
+    const after = window.NACHuman.stats();
+    clearInterval(scrollSampler);
+    say(after.scrolls > beforeScrolls, 'read() melakukan scroll bertahap',
+      `${beforeScrolls} → ${after.scrolls}`);
+    say(maxScroll > 0, 'halaman benar-benar tergeser saat read()', `max scrollY=${maxScroll}`);
+    say(Math.round(window.scrollY || 0) === 0, 'posisi scroll dikembalikan ke atas setelah read()',
+      String(Math.round(window.scrollY || 0)));
+
+    /* 4) Matikan presence: postMessage false, ambient berhenti. */
+    window.NACHuman.setActive(false);
+    await wait(60);
+    say(window.__posted[window.__posted.length - 1]?.active === false,
+      'setActive(false) mengirim status tidak hadir');
+
+    const movesOff = window.NACHuman.stats().moves;
+    await wait(1600);
+    say(window.NACHuman.stats().moves === movesOff, 'ambient mouse berhenti saat presence mati',
+      `${movesOff} → ${window.NACHuman.stats().moves}`);
+
+    /* 5) Nyalakan lagi: status hadir dikirim dan ambient mouse hidup. */
+    window.NACHuman.setActive(true);
+    await wait(60);
+    say(window.__posted[window.__posted.length - 1]?.active === true,
+      'setActive(true) mengirim status hadir');
+    await wait(2400);
+    say(window.NACHuman.stats().moves > movesOff, 'ambient mouse hidup lagi setelah presence nyala',
+      `${movesOff} → ${window.NACHuman.stats().moves}`);
+
+    /* 6) Permintaan NUDGE_PROGRESS dari popup/shell dilayani. */
+    const nudgesBefore = window.NACHuman.stats().focusNudges;
+    for (const fn of window.__msgListeners) fn({ type: 'NUDGE_PROGRESS' }, { id: 'stub' }, () => { });
+    say(window.NACHuman.stats().focusNudges > nudgesBefore,
+      'pesan NUDGE_PROGRESS memicu fokus/aktivitas',
+      `${nudgesBefore} → ${window.NACHuman.stats().focusNudges}`);
+  } catch (e) {
+    say(false, 'import modul gagal: ' + e.message);
+  }
+
+  render();
+  window.__FIXTURE_DONE__ = !out.some((l) => l.startsWith('FAIL'));
+</script>
+</body>
+</html>

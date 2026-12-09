@@ -239,6 +239,20 @@ Proyek ini merupakan hasil modifikasi dan pengembangan lebih lanjut (*fork/remix
 
 ---
 
+## Pembaruan hybrid (v1.6.0)
+
+Cabang `feat/hybrid-v1.6.0` memuat perbaikan untuk player NetAcad terbaru. Ringkasnya:
+
+- **Answer Bank berbasis teks** — kunci jawaban dari `components.json` dicocokkan lewat teks opsi (bukan index), jadi tetap benar walau urutan opsi diacak per siswa (`content/page-hook.js`, `content/answer-bank.js`).
+- **Human presence** — klik/scroll/fokus dikirim berpola manusia, ditambah `nudgeProgress()` dan `refreshModuleProgress()`, supaya progres modul benar-benar tercatat.
+- **Anti-loop** — anggaran 3 percobaan per soal, cooldown Submit, dan checkbox konfirmasi yatim tidak lagi dianggap dialog (`dialogAncestorOf()`).
+- **Hentikan benar-benar berhenti** — watchdog CYU di-disarm dan tidak di-arm ulang setelah abort.
+- **Satu tombol Mulai/Hentikan**, **pacing** 3 preset, **diagnostik multi-frame**, serta **9 unit test + 6 harness DOM** (`npm test`).
+
+Detail lengkap — cara pasang, pengaturan, diagnostik, troubleshooting, dan batasan: [`docs/HYBRID.md`](docs/HYBRID.md).
+
+---
+
 ## Disclaimer
 
 Proyek ini dibuat untuk tujuan pembelajaran, eksplorasi arsitektur Web Components/Chrome Extension (Manifest V3), dan penggunaan pribadi. Segala risiko penggunaan sepenuhnya menjadi tanggung jawab pengguna.

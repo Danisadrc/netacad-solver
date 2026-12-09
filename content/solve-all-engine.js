@@ -1,5 +1,6 @@
 import { deepHtmlSearch, getRoot } from "./domHelper.js";
 import { isStealthModeActive, onStealthModeChange } from "./stealth-manager.js";
+import { pace } from "./pacing.js";
 
 const browser = chrome;
 
@@ -52,7 +53,8 @@ let isManagedByWalker = false;
 let abortRequested = false;
 let listenersInitialized = false;
 
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+/* Semua jeda loop Solve All lewat `pace()` supaya seragam dengan walker. */
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, pace(ms)));
 
 const abortableSleep = async (ms, runToken) => {
   const step = 100;
@@ -372,6 +374,26 @@ async function waitAndClickSubmit(solveBtn, runToken, { allowPageLevel = true } 
 /**
  * Dismisses any visible Adapt feedback modal (`<notify-view>` / `.notify__popup` / dialog) if present.
  */
+const PLAYER_WRAP_SEL = 'lib-assessment-player, assessment-player, page-view, article-view, app-root, .course-player, sgp-player, iframe';
+
+/**
+ * @returns {boolean} true kalau `modal` sebenarnya membungkus player/isi course.
+ * Dialog seperti itu TIDAK boleh ditutup — dulu inilah yang membuat course
+ * menutup sendiri setelah submit.
+ */
+function modalWrapsPlayer(modal) {
+  if (!modal || !modal.querySelector) return false;
+  try {
+    if (modal.matches && modal.matches(PLAYER_WRAP_SEL)) return true;
+    if (modal.querySelector(PLAYER_WRAP_SEL)) return true;
+    const root = getRoot(modal);
+    if (root && root !== modal && root.querySelector && root.querySelector(PLAYER_WRAP_SEL)) return true;
+    const text = (root?.textContent || modal.textContent || '').trim();
+    if (text.length > 1200) return true;
+  } catch (e) { }
+  return false;
+}
+
 async function dismissFeedbackModalIfPresent(runToken) {
   if (shouldAbort(runToken)) return false;
 
@@ -384,6 +406,7 @@ async function dismissFeedbackModalIfPresent(runToken) {
 
   for (const modal of modalRoots) {
     if (!modal || !modal.isConnected || isOwnedByAnotherLoadedFrame(modal)) continue;
+    if (modalWrapsPlayer(modal)) continue; // JANGAN tutup player course
     const modalRoot = getRoot(modal);
     const hasContent = (modalRoot?.textContent || modal.textContent || '').trim().length > 0;
     if (!hasContent) continue;

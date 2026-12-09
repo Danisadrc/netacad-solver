@@ -113,6 +113,29 @@ h1 { font-family: var(--font-accent); font-size: 1rem; font-weight: 600; letter-
 .control-name { font-size: 0.82rem; font-weight: 500; }
 .control-desc { font-size: 0.67rem; color: var(--muted); }
 
+/* Kecepatan automasi — pilihan kecil di baris kontrol */
+.pace-select {
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  flex: 0 0 auto;
+  min-width: 92px;
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--text);
+  border: 1px solid var(--border-hi);
+  border-radius: 8px;
+  padding: 0.35rem 1.75rem 0.35rem 0.6rem;
+  font-size: 0.74rem;
+  font-family: var(--font);
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 10px;
+}
+.pace-select option { background: #0f172a; }
+.pace-select:hover { border-color: var(--accent); }
+.pace-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0, 180, 229, 0.15); }
+
 /* Mini link items */
 .mini-item { flex: 1; padding: 0.5rem 0.75rem; justify-content: center; gap: 0.5rem; }
 .mini-item .control-info { align-items: center; }
@@ -229,6 +252,16 @@ input:checked + .slider::before { transform: translateX(16px); }
   opacity: 0.85;
   cursor: wait;
 }
+/* Status lain sedang aktif, tapi tombol TETAP bisa diklik (dulu disabled →
+   klik tidak menghasilkan apa pun). */
+.btn-walk-module.blocked,
+.btn-solve-all.blocked {
+  opacity: 0.6;
+  filter: saturate(0.7);
+}
+.walker-progress.error {
+  color: #fbbf24;
+}
 .btn-walk-module.is-stopping {
   background: linear-gradient(135deg, #ef4444, #f97316);
   border-color: rgba(248, 113, 113, 0.5);
@@ -258,6 +291,59 @@ input:checked + .slider::before { transform: translateX(16px); }
 .walker-progress.visible {
   display: block;
 }
+
+/* ─── Quiz Diagnostics ───────────────── */
+.btn-diag {
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: 10px;
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.08);
+  color: #7dd3fc;
+  font-family: var(--font);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.btn-diag:hover:not(:disabled) { background: rgba(56, 189, 248, 0.16); color: #bae6fd; }
+.btn-diag:disabled { opacity: 0.6; cursor: wait; }
+.btn-diag.ok { border-color: rgba(52, 211, 153, 0.6); color: #34d399; background: rgba(52, 211, 153, 0.1); }
+.btn-diag.warn { border-color: rgba(251, 146, 60, 0.6); color: #fb923c; background: rgba(251, 146, 60, 0.1); }
+.diag-progress {
+  display: none;
+  font-size: 0.68rem;
+  color: #94a3b8;
+  text-align: center;
+  padding: 0.15rem 0.25rem 0;
+}
+.diag-progress.visible { display: block; }
+.diag-save {
+  display: block;
+  text-align: center;
+  font-size: 0.68rem;
+  color: #38bdf8;
+  padding: 0.2rem 0 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.diag-save[hidden] { display: none; }
+.diag-out {
+  display: none;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.35);
+  color: #cbd5e1;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+.diag-out.visible { display: block; }
 
 /* ─── Stealth Shortcut Bar ───────────── */
 .stealth-shortcut-bar {
@@ -542,3 +628,207 @@ footer a:hover { text-decoration: underline; }
 }
 .btn-save:hover { filter: brightness(1.1); transform: translateY(-1px); }
 .btn-save:active { transform: translateY(0); }
+/* ═══════════════════════════════════════════════════════════════════════════
+   TOMBOL TUNGGAL "AURA" — mulai/hentikan
+   Sebelum klik : aura misterius (violet-indigo + kabut cyan), bernapas pelan.
+   Sesudah klik : aura "menyala" (merah-delima), cincin berputar lebih cepat.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.session-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0 0.2rem;
+}
+
+.aura-btn {
+  position: relative;
+  width: 172px;
+  height: 172px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  isolation: isolate;
+  font-family: var(--font-accent);
+  color: #e9e6ff;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Cincin luar: conic gradient yang berputar = "aura". */
+.aura-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(124, 58, 237, 0.95),
+    rgba(56, 189, 248, 0.85),
+    rgba(14, 165, 233, 0.35),
+    rgba(168, 85, 247, 0.95),
+    rgba(124, 58, 237, 0.95)
+  );
+  filter: blur(1px) saturate(1.15);
+  animation: aura-spin 9s linear infinite;
+  opacity: 0.9;
+  transition: opacity 0.5s ease, filter 0.5s ease;
+}
+
+.aura-ring--2 {
+  inset: 7px;
+  filter: blur(14px);
+  opacity: 0.55;
+  animation: aura-spin 14s linear infinite reverse;
+}
+
+/* Halo bernapas di belakang tombol. */
+.aura-halo {
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.35), rgba(56, 189, 248, 0.12) 55%, transparent 72%);
+  filter: blur(6px);
+  animation: aura-breathe 4.6s ease-in-out infinite;
+  z-index: -1;
+  transition: background 0.5s ease;
+}
+
+/* Inti tombol (gelap, kaca). */
+.aura-core {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(99, 102, 241, 0.28), transparent 60%),
+    linear-gradient(160deg, #0b1024 0%, #05060f 60%, #0a0a1a 100%);
+  border: 1px solid rgba(148, 163, 255, 0.22);
+  box-shadow:
+    inset 0 0 26px rgba(59, 130, 246, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 40px rgba(2, 6, 23, 0.9);
+  transition: border-color 0.45s ease, box-shadow 0.45s ease, background 0.45s ease;
+}
+
+.aura-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #c7d2fe;
+  filter: drop-shadow(0 0 8px rgba(129, 140, 248, 0.7));
+  transition: transform 0.35s ease, color 0.35s ease, filter 0.35s ease;
+}
+
+.aura-label {
+  font-size: 1.02rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f5f3ff;
+  text-shadow: 0 0 14px rgba(167, 139, 250, 0.55);
+}
+
+.aura-sub {
+  font-family: var(--font);
+  font-size: 0.6rem;
+  letter-spacing: 0.02em;
+  color: #94a3b8;
+  max-width: 108px;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.aura-btn:hover .aura-ring { opacity: 1; filter: blur(1px) saturate(1.35); }
+.aura-btn:hover .aura-core {
+  border-color: rgba(196, 181, 253, 0.5);
+  box-shadow:
+    inset 0 0 34px rgba(129, 140, 248, 0.28),
+    0 0 26px rgba(139, 92, 246, 0.32),
+    0 10px 40px rgba(2, 6, 23, 0.9);
+}
+.aura-btn:active .aura-core { transform: scale(0.985); }
+.aura-btn:focus-visible { outline: 2px solid rgba(167, 139, 250, 0.8); outline-offset: 4px; }
+
+/* ── Sesudah diklik: sesi berjalan ── */
+.aura-btn.active .aura-ring {
+  background: conic-gradient(
+    from 0deg,
+    rgba(244, 63, 94, 0.95),
+    rgba(251, 146, 60, 0.9),
+    rgba(190, 24, 93, 0.5),
+    rgba(239, 68, 68, 0.95),
+    rgba(244, 63, 94, 0.95)
+  );
+  animation-duration: 4.2s;
+}
+.aura-btn.active .aura-ring--2 { animation-duration: 7s; opacity: 0.7; }
+.aura-btn.active .aura-halo {
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.42), rgba(251, 146, 60, 0.16) 55%, transparent 74%);
+  animation-duration: 2.6s;
+}
+.aura-btn.active .aura-core {
+  border-color: rgba(251, 113, 133, 0.45);
+  background:
+    radial-gradient(circle at 50% 18%, rgba(244, 63, 94, 0.26), transparent 60%),
+    linear-gradient(160deg, #1a0810 0%, #0b0206 60%, #150409 100%);
+  box-shadow:
+    inset 0 0 30px rgba(244, 63, 94, 0.25),
+    0 0 30px rgba(244, 63, 94, 0.25),
+    0 10px 40px rgba(2, 6, 23, 0.9);
+}
+.aura-btn.active .aura-icon { color: #fecdd3; filter: drop-shadow(0 0 10px rgba(244, 63, 94, 0.85)); }
+.aura-btn.active .aura-label { color: #fff1f2; text-shadow: 0 0 16px rgba(244, 63, 94, 0.65); }
+
+/* ── Status & catatan ── */
+.session-status {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: #a5b4fc;
+  text-align: center;
+  min-height: 2.1em;
+  padding: 0 0.35rem;
+}
+.session-status.error { color: #fca5a5; }
+.session-status.running { color: #fdba74; }
+
+.session-meta {
+  font-size: 0.62rem;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  text-align: center;
+  min-height: 1em;
+}
+
+.quick-note {
+  font-size: 0.63rem;
+  line-height: 1.5;
+  color: #64748b;
+  text-align: center;
+  border-top: 1px solid var(--border);
+  padding-top: 0.6rem;
+}
+.quick-note b { color: #a5b4fc; font-weight: 600; }
+
+footer {
+  font-size: 0.6rem;
+  color: #475569;
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+
+@keyframes aura-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes aura-breathe {
+  0%, 100% { opacity: 0.55; transform: scale(0.97); }
+  50%      { opacity: 1;    transform: scale(1.04); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-ring, .aura-halo { animation: none; }
+}

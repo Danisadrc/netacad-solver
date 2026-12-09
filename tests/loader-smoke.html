@@ -1,0 +1,159 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Loader smoke — jalur START_MODULE_WALKER</title>
+<script>
+/* ── Stub `chrome` SEBELUM modul ekstensi di-import ───────────────────────── */
+window.__logs = [];
+const push = (tag, args) => {
+  try {
+    window.__logs.push(tag + ' ' + args.map((a) => {
+      if (typeof a === 'string') return a;
+      try { return JSON.stringify(a); } catch (e) { return String(a); }
+    }).join(' '));
+  } catch (e) { }
+};
+const origLog = console.log.bind(console);
+const origErr = console.error.bind(console);
+const origWarn = console.warn.bind(console);
+console.log = (...a) => { push('[log]', a); origLog(...a); };
+console.error = (...a) => { push('[error]', a); origErr(...a); };
+console.warn = (...a) => { push('[warn]', a); origWarn(...a); };
+
+window.addEventListener('error', (e) => push('[onerror]', [e.message]));
+window.addEventListener('unhandledrejection', (e) => push('[unhandled]', [String((e.reason && e.reason.message) || e.reason)]));
+
+const msgListeners = [];
+const changeListeners = [];
+const storageData = {};
+
+window.chrome = {
+  runtime: {
+    id: 'stub-extension-id',
+    getURL: (p) => '/' + String(p).replace(/^\/+/, ''),
+    getManifest: () => ({ version: '1.6.0' }),
+    sendMessage: async () => ({ ok: false, error: 'stub: no iframe' }),
+    onMessage: { addListener: (fn) => msgListeners.push(fn), removeListener: () => { } },
+    lastError: null
+  },
+  storage: {
+    local: {
+      get: (keys, cb) => {
+        const out = {};
+        const list = Array.isArray(keys) ? keys : (typeof keys === 'string' ? [keys] : Object.keys(keys || {}));
+        list.forEach((k) => { if (k in storageData) out[k] = storageData[k]; });
+        if (cb) { setTimeout(() => cb(out), 0); return; }
+        return Promise.resolve(out);
+      },
+      set: (obj, cb) => {
+        Object.assign(storageData, obj);
+        if (cb) { setTimeout(cb, 0); return; }
+        return Promise.resolve();
+      },
+      remove: () => Promise.resolve()
+    },
+    onChanged: { addListener: (fn) => changeListeners.push(fn) }
+  },
+  tabs: {
+    query: (q, cb) => { if (cb) cb([]); },
+    sendMessage: async () => ({}),
+    create: async () => ({ id: 1 })
+  }
+};
+window.__msgListeners = msgListeners;
+window.__storageData = storageData;
+
+/* Simulasi run_at: document_start → document.body belum ada. */
+if (/[?&]bodynull=1/.test(location.search)) {
+  Object.defineProperty(document, 'body', { get: () => null, configurable: true });
+}
+</script>
+</head>
+<body>
+<div id="course-outline" role="tree">
+  <button id="node-button-1" role="treeitem" aria-expanded="true" aria-controls="grp-1">
+    <span class="nodeName">Module 1: Networking Today</span>
+    <span class="assignmentIcon" title="Assignment"></span>
+    <div class="progressBar" data-percentage="0"></div>
+  </button>
+  <div role="group" id="grp-1">
+    <button id="submodule-button-1-1" role="treeitem"><span class="subModuleName">1.1.1 What is a Network</span></button>
+    <button id="submodule-button-1-2" role="treeitem"><span class="subModuleName">1.1.2 Packet Tracer</span></button>
+  </div>
+</div>
+<app-root><page-view><block-view><span class="text">hello</span></block-view></page-view></app-root>
+<pre id="log">(jalan…)</pre>
+
+<script type="module">
+  const out = [];
+  const say = (line) => out.push(line);
+  const params = new URLSearchParams(location.search);
+  const earlyClick = params.get('early') === '1';
+  const fireStart = () => {
+    let err = null;
+    for (const fn of window.__msgListeners) {
+      try {
+        fn({ type: 'START_MODULE_WALKER', action: 'START_MODULE_WALKER' }, { id: 'stub' }, () => { });
+      } catch (e) { err = e; }
+    }
+    return err;
+  };
+
+  let threw = null;
+  try {
+    const loading = import('/content/loader.js');
+
+    /* Klik "Auto-Complete Module" pada detik-detik awal: listener sudah ada
+       (dipasang sebelum import), tapi shell belum siap → harus diantrekan. */
+    if (earlyClick) {
+      const waitStart = Date.now();
+      while (window.__msgListeners.length === 0 && Date.now() - waitStart < 2000) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      say('(mode early: START dikirim setelah listener ada — listener=' + window.__msgListeners.length + ')');
+      threw = fireStart();
+    }
+
+    await loading;
+  } catch (e) {
+    say('FAIL  loader import melempar: ' + e.message);
+  }
+
+  await new Promise((r) => setTimeout(r, 1200));
+
+  say((!!window.NACBank ? 'PASS' : 'FAIL') + '  AnswerBank tersedia');
+  say((window.__msgListeners.length > 0 ? 'PASS' : 'FAIL') +
+    '  listener runtime.onMessage terdaftar (' + window.__msgListeners.length + ')');
+
+  if (!earlyClick) {
+    threw = fireStart();
+    say((threw ? 'FAIL' : 'PASS') + '  listener START tidak melempar' + (threw ? ': ' + threw.message : ''));
+  }
+
+  await new Promise((r) => setTimeout(r, 2600));
+
+  const status = String(window.__storageData.walkerStatus || '');
+  const walking = window.__storageData.isWalkingModule === true;
+  const responded = walking || status.length > 0;
+
+  say((responded ? 'PASS' : 'FAIL') +
+    '  walker merespons START (isWalkingModule=' + walking + ', status="' + status + '")');
+
+  const loaderReady = window.__logs.some((l) => /loader ready/.test(l));
+  const shellReady = window.__logs.some((l) => /module walker shell ready/.test(l));
+  say((loaderReady ? 'PASS' : 'FAIL') + '  loader selesai inisialisasi');
+  say((shellReady ? 'PASS' : 'FAIL') + '  shell walker terdaftar ([Loader] module walker shell ready)');
+
+  const queued = window.__logs.filter((l) => /ditampung|tertunda/.test(l));
+  if (earlyClick) {
+    say((queued.length > 0 ? 'PASS' : 'FAIL') + '  START awal diantrekan (' + queued.length + ' log)');
+  }
+
+  say('--- log loader ---');
+  window.__logs.forEach((l) => say('   ' + l));
+
+  document.getElementById('log').textContent = out.join('\n');
+</script>
+</body>
+</html>

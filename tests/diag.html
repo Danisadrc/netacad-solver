@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Diagnostik kuis — snapshot harus memuat apa yang dibutuhkan perbaikan</title>
+<style>
+  body { font: 14px/1.6 ui-sans-serif, system-ui, sans-serif; background:#0b1220; color:#e2e8f0; padding:24px; }
+  pre { background:#0f172a; padding:12px; border-radius:8px; white-space:pre-wrap; }
+  mcq-view, true-false-view { display:block; padding:10px; margin:8px 0; border:1px solid #1e293b; border-radius:8px; }
+  label { display:block; padding:2px 0; }
+</style>
+<script>
+/* Stub `chrome` sebelum modul ekstensi di-import. */
+window.__store = {};
+window.__msgListeners = [];
+window.chrome = {
+  runtime: {
+    id: 'stub',
+    getURL: (p) => '/' + String(p).replace(/^\/+/, ''),
+    getManifest: () => ({ version: '1.4.0' }),
+    sendMessage: async () => ({ ok: false }),
+    onMessage: {
+      addListener: (fn) => window.__msgListeners.push(fn),
+      removeListener: () => { }
+    },
+    lastError: null
+  },
+  storage: {
+    local: {
+      get: (k, cb) => { if (cb) { cb({}); return; } return Promise.resolve({}); },
+      set: (o, cb) => { Object.assign(window.__store, o); if (cb) cb(); return Promise.resolve(); },
+      remove: () => Promise.resolve()
+    },
+    onChanged: { addListener: () => { } }
+  },
+  tabs: { query: (q, cb) => cb && cb([]), sendMessage: async () => ({}) }
+};
+</script>
+</head>
+<body>
+
+<!-- Kuis tiruan: soal 1 BELUM dijawab, soal 2 sudah dicentang. -->
+<mcq-view class="quiz-1" id="q1">
+  <p>Which statement about network protocols is true?</p>
+  <label><input type="radio" id="q1-a" name="q1" value="a"> Option Alpha</label>
+  <label><input type="radio" id="q1-b" name="q1" value="b"> Option Bravo</label>
+  <label><input type="radio" id="q1-c" name="q1" value="c"> Option Charlie</label>
+</mcq-view>
+
+<true-false-view class="quiz-2" id="q2">
+  <p>Is this statement true?</p>
+  <label><input type="radio" id="q2-a" name="q2" value="a" checked> Yes</label>
+  <label><input type="radio" id="q2-b" name="q2" value="b"> No</label>
+</true-false-view>
+
+<!-- Markup generik: dipakai untuk menguji cadangan saat custom element
+     kuis NetAcad berubah / hilang. -->
+<div class="quiz-container" id="generic-q" style="display:none">
+  <p>Fallback question?</p>
+  <label><input type="radio" name="g1" value="a"> Yes</label>
+  <label><input type="radio" name="g1" value="b"> No</label>
+</div>
+
+<h3>Hasil</h3>
+<pre id="log">menjalankan…</pre>
+
+<script type="module">
+  const out = [];
+  const say = (ok, name, extra = '') =>
+    out.push(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? ' (' + extra + ')' : ''}`);
+  const render = () => { document.getElementById('log').textContent = out.join('\n'); };
+
+  try {
+    /* Data components.json yang dulu bikin skor 25 / Submit tertahan. */
+    const COMPONENTS_JSON = [
+      {
+        _id: 'quiz-1',
+        body: 'Which statement about network protocols is true?',
+        _items: [
+          { text: 'Option Alpha', _shouldBeSelected: false },
+          { text: 'Option Bravo', _shouldBeSelected: true },
+          { text: 'Option Charlie', _shouldBeSelected: false }
+        ]
+      },
+      {
+        _id: 'quiz-2',
+        body: 'Is this statement true?',
+        _items: [
+          { text: 'Yes', _shouldBeSelected: true },
+          { text: 'No', _shouldBeSelected: false }
+        ]
+      }
+    ];
+
+    const bank = await import('/content/answer-bank.js');
+    const ingested = bank.ingest(COMPONENTS_JSON, 'https://netacad.test/quiz/components.json');
+    say(ingested === 2, 'bank menelan components.json', String(ingested));
+
+    /* Di halaman asli objek ini dipasang oleh initAnswerBank(). */
+    window.NACBank = {
+      stats: () => ({ learned: 2, components: 2, solved: 0, submitted: 0 }),
+      predict: () => bank.predict(),
+      componentsSample: () => [{ _id: 'quiz-1', body: 'Which statement about network protocols is true?' }],
+      capturedUrls: () => ['https://netacad.test/quiz/components.json']
+    };
+
+    const diag = await import('/content/diag.js');
+    const snap = diag.collectQuizSnapshot('test');
+
+    /* 1) Frame ini benar-benar berisi kuis. */
+    say(snap.quizHostsFound === 2, 'menemukan 2 soal kuis di halaman', String(snap.quizHostsFound));
+    say(snap.unansweredHosts === 1, 'menghitung 1 soal yang belum terjawab', String(snap.unansweredHosts));
+
+    /* 2) HTML mentah ada → selector bisa ditulis ulang dari snapshot. */
+    say(snap.hosts.some((h) => h.html.includes('Option Alpha')), 'HTML soal ikut tersimpan');
+    say(snap.hosts.some((h) => h.answered === true), 'status "sudah dijawab" terdeteksi per soal');
+
+    /* 3) Inilah bagian yang menjawab "kenapa kuis tidak selesai". */
+    const p1 = snap.prediction.find((p) => p._id === 'quiz-1');
+    say(!!p1, 'prediction memuat komponen bank');
+    say(p1?.hostFound === true, 'prediction menemukan host soal di DOM', p1?.hostFound ? 'class=' + p1.hostClass : 'null');
+    say(p1?.textsMatch === true, 'teks jawaban bank ADA di daftar opsi', JSON.stringify(p1?.correctTexts));
+    say(Array.isArray(p1?.options) && p1.options.length === 3, 'daftar opsi terbaca', String(p1?.options?.length));
+
+    /* 4) Snapshot ditulis ke storage = yang dibaca popup. */
+    diag.captureQuizSnapshot('manual', { force: true });
+    const stored = window.__store.quizDiagnostics;
+    say(!!stored && stored.quizHostsFound === 2, 'snapshot tersimpan di chrome.storage.local', stored?.reason || 'kosong');
+
+    /* 4b) Snapshot PER FRAME: kuis NetAcad sering di iframe, dan popup hanya
+       melihat frame yang menang menulis. Setiap frame harus punya salinan. */
+    const frameKeys = Object.keys(window.__store).filter((k) => k.startsWith('quizDiagFrame::'));
+    say(frameKeys.length === 1, 'snapshot per frame ikut ditulis', frameKeys.join(',') || 'tidak ada');
+    say(window.__store[frameKeys[0]]?.quizHostsFound === 2, 'snapshot frame memuat soal yang sama');
+
+    /* 5) Tombol popup memakai pesan ini. */
+    diag.initQuizDiagnostics();
+    const responses = [];
+    for (const fn of window.__msgListeners) {
+      fn({ type: 'COLLECT_QUIZ_DIAGNOSTICS' }, { id: 'stub' }, (r) => responses.push(r));
+    }
+    say(responses.some((r) => r && r.quizHostsFound === 2), 'pesan COLLECT_QUIZ_DIAGNOSTICS dijawab frame kuis',
+      JSON.stringify(responses.find((r) => r?.ok) || null));
+
+    say(snap.hostSource === 'quiz-selector', 'markup kuis dikenali tanpa cadangan', String(snap.hostSource));
+
+    /* 6) Jalur console: NACDiag() untuk dipanggil manual di DevTools. */
+    diag.installConsoleHelper();
+    let helper = null;
+    try { helper = window.NACDiag(); } catch (e) { }
+    say(helper?.quizHostsFound === 2, 'NACDiag() mengembalikan snapshot', String(helper?.quizHostsFound));
+
+    /* 7) Markup kuis berubah → cadangan generik tetap menghasilkan artefak. */
+    document.getElementById('generic-q').style.display = 'block';
+    document.getElementById('q1').remove();
+    document.getElementById('q2').remove();
+    const genericSnap = diag.collectQuizSnapshot('generic');
+    say(genericSnap.hostSource === 'generic-fallback', 'cadangan generik aktif saat custom element hilang', genericSnap.hostSource);
+    say(genericSnap.quizHostsFound === 1, 'cadangan menemukan container kuis', String(genericSnap.quizHostsFound));
+    say(genericSnap.hosts[0].html.includes('Fallback question'), 'HTML container cadangan ikut tersimpan');
+  } catch (e) {
+    say(false, 'import modul gagal: ' + e.message);
+  }
+
+  render();
+  window.__FIXTURE_DONE__ = !out.some((l) => l.startsWith('FAIL'));
+</script>
+</body>
+</html>
