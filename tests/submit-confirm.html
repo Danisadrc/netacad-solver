@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Dialog konfirmasi submit — fixture</title>
+  <style>
+    body { font: 14px/1.6 ui-sans-serif, system-ui, sans-serif; background:#0b1220; color:#e2e8f0; padding:24px; }
+    .q, .modal { background:#111c31; border:1px solid #1e2f4d; border-radius:10px; padding:14px 16px; margin:14px 0; }
+    pre { background:#0f172a; padding:12px; border-radius:8px; }
+    label { display:block; padding:2px 0; }
+  </style>
+</head>
+<body>
+  <h1>Dialog "Submit My Assessment"</h1>
+  <p>Butuh server lokal (ES Module): <code>python -m http.server 8080</code></p>
+
+  <div id="quiz"></div>
+
+  <!-- Checkbox "konfirmasi" YATIM: sisa template / dialog yang sudah ditutup.
+       Tidak berada di dalam modal mana pun dan tidak punya tombol Submit.
+       Dulu ini membuat findSubmitConfirm() selalu truthy → autoCycle berhenti
+       tiap detik → kuis menggantung. Harus diabaikan. -->
+  <label id="orphan-confirm" class="confirm-strip">
+    <input type="checkbox" id="orphan-confirm-box"> Yes, confirm my submission.
+  </label>
+
+  <pre id="log">menjalankan…</pre>
+
+  <script type="module">
+    import '../content/click-guard.js';
+    import '../content/answer-bank.js';
+
+    const log = [];
+    const out = document.getElementById('log');
+    const quiz = document.getElementById('quiz');
+    const show = () => { out.textContent = log.join('\n'); };
+    const check = (name, cond, extra = '') =>
+      log.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? ' (' + extra + ')' : ''}`);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    /* ── Dua soal yang SUDAH terjawab (mirip kondisi setelah semua dijawab) ── */
+    const c1 = document.createElement('mcq-view');
+    c1.className = 'sc-1';
+    c1.innerHTML = `<p>Which protocol is connection oriented?</p>
+      <label><input type="radio" name="s1" checked> TCP</label>
+      <label><input type="radio" name="s1"> UDP</label>`;
+    quiz.appendChild(c1);
+
+    const c2 = document.createElement('mcq-view');
+    c2.className = 'sc-2';
+    c2.innerHTML = `<p>Which device forwards frames?</p>
+      <label><input type="radio" name="s2" checked> Switch</label>
+      <label><input type="radio" name="s2"> Router</label>`;
+    quiz.appendChild(c2);
+
+    const ingested = NACBank.ingest([
+      {
+        _id: 'sc-1',
+        body: 'Which protocol is connection oriented?',
+        _items: [
+          { text: 'TCP', _shouldBeSelected: true },
+          { text: 'UDP', _shouldBeSelected: false }
+        ]
+      },
+      {
+        _id: 'sc-2',
+        body: 'Which device forwards frames?',
+        _items: [
+          { text: 'Switch', _shouldBeSelected: true },
+          { text: 'Router', _shouldBeSelected: false }
+        ]
+      }
+    ], 'fixture://submit/components.json');
+    check(`bank menelan 2 komponen (${ingested})`, ingested === 2);
+    check(`semua soal terjawab → pending 0 (${NACBank.pending()})`, NACBank.pending() === 0);
+
+    /* ── 0. Checkbox konfirmasi YATIM (di luar dialog) harus diabaikan ──
+       Ini sumber "dialog hantu": autoCycle melihat dialog di setiap siklus,
+       berhenti, dan kuis tidak pernah selesai. */
+    check('checkbox yatim tanpa dialog → submitConfirm() null', NACBank.submitConfirm() === null);
+
+    /* ── Tombol Submit milik soal (DI LUAR dialog): tidak boleh diklik ── */
+    let questionSubmitClicks = 0;
+    const questionSubmit = document.createElement('button');
+    questionSubmit.textContent = 'Submit';
+    questionSubmit.addEventListener('click', () => { questionSubmitClicks++; });
+    document.body.appendChild(questionSubmit);
+
+    /* ── Dialog konfirmasi NetAcad ── */
+    let modalSubmitClicks = 0;
+    let boxClicks = 0;
+
+    const dlg = document.createElement('div');
+    dlg.className = 'modal';
+    dlg.id = 'submit-dialog';
+    dlg.innerHTML = `
+      <h2>Submit My Assessment</h2>
+      <p>Are you sure you want to submit the quiz?</p>
+      <label class="checkbox"><input type="checkbox" id="confirm-box"> Yes, confirm my submission.</label>
+      <button id="modal-submit">Submit</button>`;
+    document.body.appendChild(dlg);
+
+    const box = document.getElementById('confirm-box');
+    const modalSubmit = document.getElementById('modal-submit');
+    box.addEventListener('click', () => { boxClicks++; });
+    modalSubmit.addEventListener('click', () => { modalSubmitClicks++; });
+
+    /* ── 1. Deteksi dialog ── */
+    const found = NACBank.submitConfirm();
+    check('dialog terdeteksi', !!found);
+    check('kotak konfirmasi ditemukan', found?.hasConfirmBox === true);
+    check('label kotak terbaca', /confirm my submission/i.test(found?.boxLabel || ''), found?.boxLabel);
+    check('kotak belum dicentang', found?.checked === false);
+    check('tombol Submit DI DALAM dialog ditemukan', found?.hasSubmitButton === true);
+
+    /* ── 2. Siklus pertama: centang, JANGAN submit ── */
+    await NACBank.autoCycle();
+    check('kotak konfirmasi otomatis dicentang', document.getElementById('confirm-box').checked === true);
+    check('checkbox yatim TIDAK ikut dicentang', document.getElementById('orphan-confirm-box').checked === false);
+    check('Submit belum diklik di siklus yang sama', modalSubmitClicks === 0, `klik=${modalSubmitClicks}`);
+    check('Submit di luar dialog tidak pernah diklik', questionSubmitClicks === 0, `klik=${questionSubmitClicks}`);
+    check('kotak tidak di-toggle dua kali (klik sekali)', boxClicks === 1, `klik=${boxClicks}`);
+
+    /* ── 3. Siklus berikutnya: Submit di dalam dialog ── */
+    await wait(2600);
+    await NACBank.autoCycle();
+    check('Submit diklik setelah kotak tercentang', modalSubmitClicks === 1, `klik=${modalSubmitClicks}`);
+    check('Submit di luar dialog tetap tidak disentuh', questionSubmitClicks === 0, `klik=${questionSubmitClicks}`);
+
+    /* ── 4. Submit tidak diklik berulang kali dalam waktu dekat ── */
+    await NACBank.autoCycle();
+    check('Submit tidak di-spam (masih 1 klik)', modalSubmitClicks === 1, `klik=${modalSubmitClicks}`);
+
+    /* ── 5. Daftar soal hilang, dialog tetap dilayani ──
+       Di NetAcad player sering meng-unmount soal tepat saat dialog muncul. */
+    quiz.innerHTML = '';
+    await wait(5200);
+    await NACBank.autoCycle();
+    check('dialog tetap diproses walau daftar soal kosong', modalSubmitClicks === 2, `klik=${modalSubmitClicks}`);
+
+    /* ── 6. confirmSubmitBox() memberi izin tanpa toggle ── */
+    check('confirmSubmitBox() = true saat kotak sudah dicentang', NACBank.confirmSubmitBox() === true);
+    check('klik kotak tetap satu (tidak toggle mati)', document.getElementById('confirm-box').checked === true);
+
+    /* ── 7. Tanpa dialog, helper mengembalikan null (tidak salah tuduh) ──
+       Checkbox yatim di atas masih ada di DOM — itulah inti ujinya. */
+    dlg.remove();
+    check('tanpa dialog (checkbox yatim masih ada) → submitConfirm() null', NACBank.submitConfirm() === null);
+
+    window.__FIXTURE_DONE__ = !log.some((l) => l.startsWith('FAIL'));
+    show();
+  </script>
+</body>
+</html>

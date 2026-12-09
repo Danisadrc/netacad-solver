@@ -1,0 +1,20 @@
+{
+  "name": "netacad-solver",
+  "private": true,
+  "type": "module",
+  "version": "1.6.0",
+  "description": "Harness pengujian modul content/*.js (tidak dipakai oleh Chrome).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/resolver.test.mjs tests/page-hook.test.mjs tests/pacing.test.mjs tests/walk-order.test.mjs tests/popup-diag.test.mjs tests/submit-confirm.test.mjs tests/humanize.test.mjs tests/popup-session.test.mjs tests/antiloop.test.mjs",
+    "serve": "python -m http.server 8080"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "netacad",
+    "automation"
+  ]
+}

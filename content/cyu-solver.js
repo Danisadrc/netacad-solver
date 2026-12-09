@@ -24,6 +24,7 @@
 
 import { deepHtmlSearch } from './domHelper.js';
 import { autoClickAiAnswer } from './ai-auto-clicker.js';
+import { pace } from './pacing.js';
 
 const browser = chrome;
 const CYU_VERSION = '1.2.2';
@@ -178,6 +179,17 @@ function isDisabled(el) {
 
 function domClick(el) {
   if (!el || !el.isConnected) return false;
+
+  /* Jejak "manusia" (pointerover → down → up → click + koordinat) dari
+     content/humanize.js. NetAcad mencatat interaksi dari event inilah, bukan
+     dari `element.click()` yang tidak punya koordinat. */
+  try {
+    if (window.NACHuman?.click) {
+      const ok = window.NACHuman.click(el);
+      if (ok) return true;
+    }
+  } catch (e) { }
+
   try {
     el.scrollIntoView?.({ behavior: 'auto', block: 'center' });
   } catch (e) { }
@@ -469,6 +481,10 @@ function isOptionSelected(el) {
     if (current.getAttribute?.('aria-checked') === 'true') return true;
     if (current.getAttribute?.('aria-selected') === 'true') return true;
     if (current.getAttribute?.('aria-pressed') === 'true') return true;
+    // Ditandai oleh Answer Bank: player sering tidak memberi kelas apa pun
+    // pada label/tombol yang diklik, jadi tanpa ini opsi yang sudah benar
+    // terlihat "kosong" dan generic pass mengklik opsi pertama (acak).
+    if (current.getAttribute?.('data-nac-selected') === '1') return true;
 
     const cls = current.classList;
     if (cls?.contains('is-selected') || cls?.contains('is-checked') ||
@@ -487,7 +503,7 @@ function isOptionSelected(el) {
     : deepHtmlSearch(el, 'input[type="radio"], input[type="checkbox"]');
   if (input && (input.checked || input.hasAttribute?.('checked'))) return true;
 
-  const marked = deepHtmlSearch(el, '[aria-checked="true"], .is-selected, .is-checked');
+  const marked = deepHtmlSearch(el, '[aria-checked="true"], .is-selected, .is-checked, [data-nac-selected="1"]');
   return !!marked;
 }
 
@@ -921,8 +937,36 @@ async function genericOptionPass(scope, ctx) {
   return count;
 }
 
+/**
+ * Lapisan bank jawaban (hasil RE `components.json`): opsi dicocokkan lewat
+ * TEKS (tahan urutan acak) dan soal "Yes/No" — baik tombol player maupun
+ * checkbox biasa — ikut dijawab di sana.
+ *
+ * Dijalankan PALING AWAL supaya jawaban benar yang dipakai; kalau tidak, opsi
+ * pertama dari `genericOptionPass` yang dipakai dan "Yes" tidak pernah
+ * tercentang → Submit tertahan di soal terakhir.
+ */
+async function bankSolvePass(scope, ctx) {
+  const bank = window.NACBank;
+  if (!bank?.solveVisible) return 0;
+
+  try {
+    const before = bank.stats?.()?.solved ?? 0;
+    await bank.solveVisible();
+    const hits = Math.max(0, (bank.stats?.()?.solved ?? 0) - before);
+    if (hits > 0) ctx.log('Answer Bank menjawab', hits);
+    return hits;
+  } catch (e) {
+    return 0;
+  }
+}
+
 async function answerPass(scope, ctx) {
-  let count = nativeSolvePass(scope);
+  // Bank jawaban dulu: teks-first + yes/no, jadi jawaban benar tidak tertimpa
+  // opsi acak dari lapisan di bawahnya.
+  let count = await bankSolvePass(scope, ctx);
+
+  count += nativeSolvePass(scope);
 
   // The native handler answers asynchronously (content.js clicks the option
   // itself). Give it time to land before the generic pass looks at the group,
@@ -1091,6 +1135,23 @@ async function waitForSubmitButton(scope, ctx) {
 
 /** Handles an "Are you sure?" dialog that some players show on submit. */
 async function confirmSubmitPrompt(ctx) {
+  /* Dialog "Submit My Assessment" BUKAN dialog tombol-OK: di dalamnya ada
+     checkbox "Yes, confirm my submission." yang wajib dicentang dulu.
+     Answer Bank yang mengurus urutannya (centang → Submit) lewat autoCycle;
+     kalau di sini kita menekan Submit lebih dulu, dialog tidak pernah tertutup.
+     Jadi cukup laporkan "sudah ditangani" dan biarkan bank yang klik. */
+  try {
+    const bankConfirm = window.NACBank?.submitConfirm?.();
+    if (bankConfirm) {
+      ctx.log('CYU: dialog submit diserahkan ke Answer Bank', {
+        checked: bankConfirm.checked,
+        hasConfirmBox: bankConfirm.hasConfirmBox,
+        hasSubmitButton: bankConfirm.hasSubmitButton
+      });
+      return true;
+    }
+  } catch (e) { }
+
   const dialogs = deepHtmlSearch(
     document,
     '[role="dialog"], [role="alertdialog"], notify-view, .notify__popup, .abs__dialog, .modal',
@@ -1162,6 +1223,24 @@ async function submitPass(scope, ctx, questionId = '') {
   return 1;
 }
 
+/**
+ * Apakah elemen ini SEBENARNYA berisi player/isi course, bukan sekadar notifikasi?
+ * Kalau ya, klik "Close" di dalamnya akan menutup course — persis gejala
+ * "force close" yang dilaporkan. Dialog seperti itu harus dilewati.
+ */
+const PLAYER_WRAP_SEL = 'lib-assessment-player, assessment-player, page-view, article-view, app-root, .course-player, sgp-player, iframe';
+
+function wrapsPlayerContent(el) {
+  if (!el || !el.querySelector) return false;
+  try {
+    if (el.matches && el.matches(PLAYER_WRAP_SEL)) return true;
+    if (el.querySelector(PLAYER_WRAP_SEL)) return true;
+    // dialog yang teksnya sepanjang satu halaman = halaman course di dalam dialog
+    if (norm(el.textContent).length > 1200) return true;
+  } catch (e) { }
+  return false;
+}
+
 async function dismissNotifications(ctx) {
   const modals = deepHtmlSearch(
     document,
@@ -1173,6 +1252,7 @@ async function dismissNotifications(ctx) {
   for (const modal of Array.isArray(modals) ? modals : []) {
     if (!modal || !modal.isConnected || !isVisible(modal)) continue;
     if (norm(modal.textContent).length === 0) continue;
+    if (wrapsPlayerContent(modal)) continue; // JANGAN tutup player course
 
     const buttons = collectButtons(modal, 'button, [role="button"], .notify__close-btn, .js-notify-close-btn');
     const dismiss = buttons.find((btn) => {
@@ -1579,7 +1659,9 @@ export async function solveCheckYourUnderstandings({ root, ctx } = {}) {
   const wait = ctx?.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 
   // Hard budget: a single CYU sweep must never make the walker look hung.
-  const deadline = Date.now() + CYU_TOTAL_BUDGET_MS;
+  // Skalakan dengan pacing: mode lambat butuh waktu lebih panjang untuk
+  // jumlah klik yang sama.
+  const deadline = Date.now() + pace(CYU_TOTAL_BUDGET_MS);
   const isAbort = () => {
     if (baseIsAbort()) return true;
     if (Date.now() > deadline) {
@@ -1702,6 +1784,12 @@ let watchdogTimer = null;
 let watchdogUntil = 0;
 let watchdogBusy = false;
 let watchdogExternalBusy = () => false;
+/** Setelah Stop, jangan langsung di-arm lagi oleh `finally` walker.
+ *  Tanpa jeda ini, urutannya: STOP → disarm → walker abort → `finally`
+ *  memanggil `armCyuWatchdog()` → kuis dijawab lagi tiap 3 detik selama 5
+ *  menit. Itu yang membuat tombol Hentikan terlihat tidak berfungsi. */
+const STOP_SUPPRESSION_MS = 10000;
+let watchdogSuppressedUntil = 0;
 
 /** Lets the walker tell the watchdog to stay quiet while a manual walk runs. */
 export function setCyuWatchdogBusyCheck(fn) {
@@ -1720,6 +1808,7 @@ function quickQuizProbe() {
 
 /** Marks the tab as "auto-answer is running" until `maxMs` from now. */
 export function armCyuAutoSolve(maxMs = WATCHDOG_MAX_MS) {
+  if (Date.now() < watchdogSuppressedUntil) return;
   watchdogUntil = Date.now() + maxMs;
   try {
     browser.storage.local.set({ [CYU_ARMED_STORAGE_KEY]: watchdogUntil });
@@ -1727,12 +1816,35 @@ export function armCyuAutoSolve(maxMs = WATCHDOG_MAX_MS) {
   startCyuWatchdog({ until: watchdogUntil });
 }
 
-export function disarmCyuAutoSolve() {
+/** Stop total: timer mati, flag storage dihapus, dan arm berikutnya ditolak
+ *  selama `suppressMs` sehingga sisa rantai async walker tidak menyalakannya
+ *  kembali. */
+export function disarmCyuAutoSolve({ suppressMs = STOP_SUPPRESSION_MS } = {}) {
+  watchdogSuppressedUntil = Math.max(watchdogSuppressedUntil, Date.now() + suppressMs);
+  watchdogUntil = 0;
   stopCyuWatchdog();
   try {
     browser.storage.local.remove(CYU_ARMED_STORAGE_KEY);
   } catch (e) { }
 }
+
+/** Setiap frame punya watchdog sendiri; STOP dari popup harus mematikan
+ *  semuanya, bukan hanya frame yang kebetulan menerima lebih dulu. */
+function installCyuStopGuard() {
+  try {
+    browser.runtime.onMessage.addListener((req) => {
+      const action = req?.action || req?.type;
+      if (action === 'STOP_MODULE_WALKER' || action === 'STOP_SOLVE_ALL') {
+        disarmCyuAutoSolve();
+      } else if (action === 'START_MODULE_WALKER' || action === 'SOLVE_ALL_QUESTIONS') {
+        /* Start baru = niat baru; buang larangan sementara dari Stop tadi. */
+        watchdogSuppressedUntil = 0;
+      }
+    });
+  } catch (e) { }
+}
+
+installCyuStopGuard();
 
 export function stopCyuWatchdog() {
   if (watchdogTimer) {
@@ -1744,6 +1856,7 @@ export function stopCyuWatchdog() {
 
 export function startCyuWatchdog({ until = 0, intervalMs = WATCHDOG_INTERVAL_MS } = {}) {
   if (watchdogTimer) return;
+  if (Date.now() < watchdogSuppressedUntil) return;
   if (until > 0) watchdogUntil = until;
   if (!watchdogUntil || watchdogUntil <= Date.now()) return;
 
@@ -1762,7 +1875,7 @@ export function startCyuWatchdog({ until = 0, intervalMs = WATCHDOG_INTERVAL_MS 
         root: document,
         ctx: {
           isAbort: () => !watchdogUntil || Date.now() > watchdogUntil,
-          wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          wait: (ms) => new Promise((resolve) => setTimeout(resolve, pace(ms))),
           log: (msg, data) => console.log(`NetAcad Solver v${CYU_VERSION}: [auto] ${msg}`, data ?? '')
         }
       });

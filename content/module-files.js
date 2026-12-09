@@ -20,8 +20,9 @@
  */
 
 import { deepHtmlSearch } from './domHelper.js';
+import { pace } from './pacing.js';
 
-const MODULE_FILES_VERSION = '1.2.2';
+const MODULE_FILES_VERSION = '1.6.0';
 
 const MAX_TAPS_PER_PASS = 8;
 const MAX_TAPS_PER_TARGET = 2;
@@ -229,7 +230,7 @@ export async function openModuleFiles({ root, ctx } = {}) {
 
   const log = ctx?.log || ((msg, data) => console.log(`NetAcad Solver v${MODULE_FILES_VERSION}: ${msg}`, data ?? ''));
   const isAbort = ctx?.isAbort || (() => false);
-  const wait = ctx?.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const wait = ctx?.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, pace(ms))));
 
   let targets = collectBlockTargets(root);
   if (targets.length === 0) targets = collectLooseTargets(root);

@@ -1,4 +1,5 @@
 import { deepHtmlSearch, getRoot } from "./domHelper.js";
+import { pace } from "./pacing.js";
 
 const OPTION_CONTAINER_SELECTOR = '.mcq__item, .js-mcq-item, mcq-item-view, [role="checkbox"], [role="radio"]';
 const OPTION_LABEL_SELECTOR = 'label.mcq__item-label, label.js-item-label, .mcq__item-label, .js-item-label, label';
@@ -246,7 +247,7 @@ export async function autoClickAiAnswer(aiResponseText, optionElements) {
   for (let order = 0; order < targetIndices.length; order++) {
     if (order > 0) {
       // Small stagger between multiple-choice clicks so Adapt / Angular processes each cleanly
-      await new Promise(resolve => setTimeout(resolve, 60));
+      await new Promise(resolve => setTimeout(resolve, pace(60)));
     }
 
     const idx = targetIndices[order];
@@ -258,7 +259,7 @@ export async function autoClickAiAnswer(aiResponseText, optionElements) {
 
   // Brief settle so reactive UI (e.g. enabling Submit button) catches up
   if (clickedAny) {
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await new Promise(resolve => setTimeout(resolve, pace(60)));
   }
 
   return clickedAny;

@@ -602,7 +602,13 @@ import { runAutoSolveAdvanceLoop, initSolveAllGlobalGuards } from "./solve-all-e
         if (req.action === 'TOGGLE_IN_PAGE_BUTTONS') {
             autoInjectEnabled = req.enabled;
             if (autoInjectEnabled) initializeSentinel();
-            else location.reload();
+            else {
+                // Dulu: location.reload() — reload paksa membuat halaman course
+                // terlihat "force close" dan menghapus progres. Sekarang cukup
+                // bersihkan tombol yang pernah disuntik.
+                try { injectedButtonsList.forEach((btn) => btn.remove()); } catch (e) { }
+                injectedButtonsList = [];
+            }
         }
         if (req.action === 'SOLVE_ALL_QUESTIONS') {
             handleSolveAllVisual();

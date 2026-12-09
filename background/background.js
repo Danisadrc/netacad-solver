@@ -112,12 +112,82 @@ ${data.options.join('\n')}
 Instruction: ${instruction}`;
 }
 
+/* ─── Penutup tab Packet Tracer / lab launcher ───────────────────────────────
+ * Blok Packet Tracer di NetAcad membuka tab baru untuk setiap tombolnya. Walker
+ * meng-arm penjaga ini tepat sebelum mengklik tombol, lalu setiap tab baru yang
+ * berasal dari tab course tersebut langsung ditutup. Tab course itu sendiri
+ * tidak pernah ikut ditutup.
+ */
+let popupGuardUntil = 0;
+let popupGuardOpenerTabId = null;
+let popupGuardDelay = 1400;
+
+const PT_POPUP_URL_RE = /ptactivity|packet[-_]?tracer|\.pka(\?|#|$)|\.pkt(\?|#|$)|pt[-_]?launch|launch[-_]?pt/i;
+const COURSE_PAGE_URL_RE = /netacad\.(?:com|net)\/(?:courses|course)\//i;
+
+function armPopupGuard(ttl, openerTabId) {
+    const ms = Math.min(Math.max(Number(ttl) || 12000, 2000), 60000);
+    popupGuardUntil = Date.now() + ms;
+    popupGuardOpenerTabId = typeof openerTabId === 'number' ? openerTabId : null;
+}
+
+function shouldClosePopup(tab, url) {
+    if (Date.now() > popupGuardUntil) return false;
+    if (!tab || tab.id == null) return false;
+
+    const target = String(url || tab.pendingUrl || tab.url || '');
+    // URL belum diketahui (tab masih loading) → tunggu event onUpdated.
+    if (!target) return false;
+    if (/^(chrome|about:|edge|devtools)/i.test(target)) return false;
+
+    const fromOurTab = popupGuardOpenerTabId != null && tab.openerTabId === popupGuardOpenerTabId;
+    const looksLikePt = PT_POPUP_URL_RE.test(target);
+
+    if (!fromOurTab && !looksLikePt) return false;
+    // Jangan pernah menutup halaman course/player yang mungkin dibuka LMS.
+    if (COURSE_PAGE_URL_RE.test(target) && !looksLikePt) return false;
+    return true;
+}
+
+function closePopupSoon(tabId) {
+    setTimeout(() => {
+        try {
+            chrome.tabs.remove(tabId);
+            console.log('[PopupGuard] tab Packet Tracer ditutup', tabId);
+        } catch (e) { }
+    }, popupGuardDelay);
+}
+
+chrome.tabs.onCreated.addListener((tab) => {
+    try {
+        if (shouldClosePopup(tab, tab?.pendingUrl || tab?.url)) closePopupSoon(tab.id);
+    } catch (e) { }
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    try {
+        const url = changeInfo?.url || tab?.url || tab?.pendingUrl || '';
+        if (shouldClosePopup(tab, url)) closePopupSoon(tabId);
+    } catch (e) { }
+});
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.type === 'AI_SOLVE_REQUEST') {
         fetchAiAnswer(request.payload)
             .then(answer => sendResponse({ success: true, answer }))
             .catch(err => sendResponse({ success: false, error: err.message }));
         return true;
+    }
+
+    if (request.type === 'ARM_POPUP_CLOSE') {
+        armPopupGuard(request.ttl, sender.tab?.id);
+        return false;
+    }
+
+    if (request.type === 'DISARM_POPUP_CLOSE') {
+        popupGuardUntil = 0;
+        popupGuardOpenerTabId = null;
+        return false;
     }
 
     if (request.type === 'CLOSE_ALL_TOASTS') {
@@ -138,8 +208,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const relayAction = request.type || request.action;
     if (
         relayAction === 'WALK_CURRENT_PAGE' ||
+        relayAction === 'PAGE_WALK_PROGRESS' ||
         relayAction === 'PAGE_WALK_DONE' ||
-        relayAction === 'STOP_MODULE_WALKER'
+        relayAction === 'STOP_MODULE_WALKER' ||
+        /* Wake-up sinyal: diteruskan balik ke SEMUA frame tab pengirim, supaya
+           humanize.js di frame kuis/iframe ikut mengirim fokus + aktivitas.
+           Tanpa relay ini, pesan hanya sampai ke background dan diabaikan. */
+        relayAction === 'NUDGE_PROGRESS'
     ) {
         if (sender.tab?.id) {
             chrome.tabs.sendMessage(sender.tab.id, {
@@ -184,7 +259,12 @@ browser.webRequest.onSendHeaders.addListener(async ({ url }) => {
     }, 30000);
 },
     {
-        urls: ['https://*.netacad.com/*/components.json']
+        // `*` di belakang supaya `?version=...` ikut tertangkap, dan
+        // `*.netacad.net` ikut karena sebagian aset disajikan dari sana.
+        urls: [
+            'https://*.netacad.com/*/components.json*',
+            'https://*.netacad.net/*/components.json*'
+        ]
     }
 );
 
@@ -201,6 +281,6 @@ browser.webRequest.onBeforeSendHeaders.addListener((details) => {
         })
     };
 },
-    { urls: ['https://*.netacad.com/*/components.json'] },
+    { urls: ['https://*.netacad.com/*/components.json*', 'https://*.netacad.net/*/components.json*'] },
     ["requestHeaders"]
 );

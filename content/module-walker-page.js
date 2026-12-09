@@ -1,9 +1,10 @@
 import { deepHtmlSearch, getRoot } from "./domHelper.js";
 import { onStealthModeChange } from "./stealth-manager.js";
 import { runAutoSolveAdvanceLoop, stopSolveAllLoop } from "./solve-all-engine.js";
+import { pace } from "./pacing.js";
 
 const browser = chrome;
-const WALKER_VERSION = '1.2.2';
+const WALKER_VERSION = '1.6.0';
 
 /**
  * The CYU solver is loaded lazily on purpose. A static import meant that a
@@ -101,12 +102,15 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 const shouldAbort = (token) => abortRequested || token !== activeWalkToken || !isPageWalking;
 
+/* Setiap jeda worker halaman lewat `pace()` → seluruh navigasi, scroll, dan
+ * sweep kuis ikut melambat. Klik yang terlalu cepat tidak dicatat NetAcad. */
 const abortableSleep = async (ms, token) => {
+  const total = pace(ms);
   const step = 80;
   let elapsed = 0;
-  while (elapsed < ms) {
+  while (elapsed < total) {
     if (shouldAbort(token)) return false;
-    const wait = Math.min(step, ms - elapsed);
+    const wait = Math.min(step, total - elapsed);
     await sleep(wait);
     elapsed += wait;
   }
@@ -182,6 +186,13 @@ function safeClick(el) {
     }
   } catch (e) { }
 
+  /* Klik dengan jejak event manusia kalau tersedia. */
+  try {
+    if (window.NACHuman?.click) {
+      if (window.NACHuman.click(el)) return true;
+    }
+  } catch (e) { }
+
   if (typeof el.click === 'function') {
     el.click();
   } else {
@@ -251,7 +262,22 @@ async function performNaturalStepScroll(pageView, token) {
   const viewH = window.innerHeight || 700;
   const stepPx = Math.max(200, Math.floor(viewH * 0.6));
 
-  if (docEl) {
+  /* Bacaan manusiawi: scroll bertahap dengan jeda acak + gerak mouse.
+     Adapt/xAPI mencatat "content viewed" dari pola ini (bukan dari lompatan
+     scrollTop sebesar 60% layar tiap 260 ms). */
+  let humanRead = false;
+  try {
+    if (window.NACHuman?.read) {
+      humanRead = await window.NACHuman.read({ maxMs: 20000 });
+      console.log(`NetAcad Solver v${WALKER_VERSION}: human read pass`, { reachedBottom: humanRead });
+    }
+  } catch (e) { }
+  if (shouldAbort(token)) return;
+  if (humanRead) {
+    await abortableSleep(700, token);
+  }
+
+  if (docEl && !humanRead) {
     const totalHeight = Math.max(docEl.scrollHeight || 0, document.body?.scrollHeight || 0);
     const deadline = Date.now() + 20000;
     let y = 0;
@@ -703,6 +729,166 @@ async function completeAllTabs(token, { force = false } = {}) {
 }
 
 /**
+ * ── Packet Tracer / Lab launcher ─────────────────────────────────────────────
+ * Blok PT di NetAcad menampilkan dua tombol (buka aktivitas + unduh berkas) dan
+ * baru dianggap "viewed" setelah keduanya diaktifkan — masing-masing membuka
+ * tab baru. Walker tidak boleh membiarkan tab itu menumpuk, jadi:
+ *   1. background di-arm (`ARM_POPUP_CLOSE`) selama beberapa detik;
+ *   2. tombol diklik dengan tab baru DIIZINKAN (handler LMS tetap jalan dan
+ *      mencatat completion);
+ *   3. background langsung menutup tab yang muncul dari tab ini.
+ */
+const PT_CONTAINER_SEL = [
+  'pt-activity',
+  'pt-view',
+  '[sgpulse-type="pt-activity"]',
+  '[class*="pt-activity"]',
+  '[class*="ptactivity"]',
+  '[class*="packet-tracer"]',
+  '[class*="packet_tracer"]',
+  '[class*="packettracer"]'
+].join(', ');
+
+const PT_COMPONENT_SEL = 'component-view, .component, block-view, [sgpulse-type="block"]';
+const PT_TITLE_RE = /\bpacket\s*tracer\b/i;
+const PT_SKIP_RE = /^(reset|retry|try\s*again|show\s*answer|close|exit|back|finish|end)\b/i;
+
+const ptTapped = new WeakSet();
+
+const normText = (value) => (value == null ? '' : String(value)).replace(/\s+/g, ' ').trim();
+
+function collectPtContainers(root) {
+  const out = [];
+  const seen = new Set();
+  const push = (el) => {
+    if (el && el.isConnected && !seen.has(el)) {
+      seen.add(el);
+      out.push(el);
+    }
+  };
+
+  for (const el of deepHtmlSearch(root, PT_CONTAINER_SEL, false, Infinity) || []) push(el);
+
+  // Komponen generik yang judulnya menyebut Packet Tracer (markup authoring baru
+  // tidak selalu memakai tag `pt-activity`).
+  for (const el of deepHtmlSearch(root, PT_COMPONENT_SEL, false, Infinity) || []) {
+    if (PT_TITLE_RE.test(normText(el.textContent).slice(0, 600))) push(el);
+  }
+
+  return out;
+}
+
+/** Klik yang mengizinkan tab baru (kebalikan dari `safeClick`). */
+function tapPtButton(el) {
+  if (!el || !el.isConnected) return false;
+  try { el.scrollIntoView?.({ behavior: 'auto', block: 'center' }); } catch (e) { }
+
+  const opts = { bubbles: true, cancelable: true, composed: true, view: window, button: 0 };
+  try {
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  } catch (e) { }
+  try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) { }
+  try {
+    el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  } catch (e) { }
+  try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) { }
+
+  try {
+    if (typeof el.click === 'function') {
+      el.click();
+      return true;
+    }
+    return el.dispatchEvent(new MouseEvent('click', opts));
+  } catch (e) {
+    return false;
+  }
+}
+
+async function armPopupClose(ttl, token) {
+  if (!browser?.runtime?.id) return;
+  try {
+    await browser.runtime.sendMessage({ type: 'ARM_POPUP_CLOSE', ttl });
+  } catch (e) { }
+  // biarkan event loop sempat memproses pesan sebelum klik
+  await abortableSleep(120, token);
+}
+
+/**
+ * Aktifkan semua tombol blok Packet Tracer (buka + unduh) lalu biarkan
+ * background menutup tab yang terbuka.
+ * @returns {Promise<number>} jumlah tombol yang diklik
+ */
+async function completePacketTracers(root, token) {
+  const containers = collectPtContainers(root);
+  if (containers.length === 0) return 0;
+
+  let tapped = 0;
+
+  for (const container of containers) {
+    if (shouldAbort(token)) break;
+
+    const clickables = (deepHtmlSearch(container, 'button, a[href], [role="button"]', false, Infinity) || [])
+      .filter((el) => el && el.isConnected && isElementVisible(el))
+      .filter((el) => !el.disabled && el.getAttribute?.('aria-disabled') !== 'true');
+
+    for (const btn of clickables) {
+      if (shouldAbort(token)) break;
+      if (ptTapped.has(btn)) continue;
+
+      const label = normText(btn.textContent || btn.getAttribute?.('aria-label')).slice(0, 80);
+      if (!label || label.length > 90) continue;
+      if (PT_SKIP_RE.test(label)) continue;
+
+      ptTapped.add(btn);
+      await armPopupClose(12000, token);
+      const ok = tapPtButton(btn);
+      tapped++;
+      console.log(`NetAcad Solver v${WALKER_VERSION}: packet tracer control tapped`, { label, ok });
+      await abortableSleep(1700, token);
+    }
+  }
+
+  if (tapped > 0) {
+    console.log(`NetAcad Solver v${WALKER_VERSION}: packet tracer controls activated`, tapped);
+  }
+  return tapped;
+}
+
+
+const NOTIFY_CLOSE_SEL = '.notify__close-btn, .js-notify-close-btn, .hotgraphic-popup__close, .notify__btn';
+
+/**
+ * Cari tombol tutup notifikasi/popup.
+ *
+ * Hanya menyisir di dalam komponen itu sendiri dan di dalam host notifikasi
+ * Adapt (`notify-view`, `.notify__popup`, `.hotgraphic-popup`). Dulu fungsi ini
+ * memakai `deepHtmlSearch(document, ...)` sehingga pemindaian ikut menembus
+ * shadow root player dan menemukan tombol Close milik course → course menutup
+ * sendiri di tengah walk.
+ *
+ * @param {Element} comp komponen yang sedang diproses
+ * @returns {Element|null}
+ */
+function findNotifyClose(comp) {
+  const local = deepHtmlSearch(comp, NOTIFY_CLOSE_SEL);
+  if (local) return local;
+
+  const hosts = deepHtmlSearch(
+    document,
+    'notify-view, .notify__popup, .hotgraphic-popup',
+    false,
+    Infinity
+  ) || [];
+
+  for (const host of hosts) {
+    if (!host || !host.isConnected) continue;
+    const btn = deepHtmlSearch(host, NOTIFY_CLOSE_SEL);
+    if (btn) return btn;
+  }
+  return null;
+}
+
+/**
  * Completes generic Adapt interactive widgets (Accordion, Flipcard, Hotgraphic, Narrative, Reveal).
  */
 async function completeGenericInteractive(comp, token) {
@@ -731,7 +917,11 @@ async function completeGenericInteractive(comp, token) {
     if (pin.classList?.contains('is-visited')) continue;
     safeClick(pin);
     await abortableSleep(240, token);
-    const closeBtn = deepHtmlSearch(document, '.notify__close-btn, .hotgraphic-popup__close, .js-notify-close-btn');
+    // Tutup popup hotgraphic — HANYA di dalam komponen itu sendiri atau di
+    // dalam host notifikasi Adapt. Dulu selector ini dicari di SELURUH document
+    // (ikut menembus shadow root player) sehingga bisa mengenai tombol Close
+    // milik course → course menutup sendiri.
+    const closeBtn = findNotifyClose(comp);
     if (closeBtn) {
       safeClick(closeBtn);
       await abortableSleep(180, token);
@@ -832,6 +1022,33 @@ async function completeModuleQuizzes(pageView, token) {
   // Dedicated Check Your Understanding pass: Start -> answer -> Submit ->
   // close the result screen -> verify `.is-complete`. It runs independently of
   // the injected Solve buttons, so a CYU can never stall the walker again.
+  //
+  // Batas waktu: kalau bank jawaban kosong (tidak ada kunci jawaban sama
+  // sekali), sapuan kuis hanya diberi waktu pendek. Sebelum ini kuis tanpa
+  // data membuat walker duduk di halaman yang sama sampai shell menyerah —
+  // terlihat seperti "stuck" di Question 1.
+  let bankInfo = { bank: 0, components: 0 };
+  try {
+    const stats = window.NACBank?.stats?.();
+    if (stats) bankInfo = { bank: stats.bank || 0, components: stats.components || 0 };
+  } catch (e) { }
+
+  // Anggaran ikut diskalakan `pace()`: pada mode lambat setiap jeda 2.4× lebih
+  // panjang, jadi anggaran tetap (yang dulu 180 s) akan habis sebelum kuis
+  // selesai — walker kembali terlihat "stuck".
+  const hasAnswerData = bankInfo.bank > 0 || bankInfo.components > 0;
+  const quizBudgetMs = pace(hasAnswerData ? 90000 : 25000);
+  const quizDeadline = Date.now() + quizBudgetMs;
+  const quizExpired = () => Date.now() > quizDeadline;
+
+  if (!hasAnswerData) {
+    console.warn(
+      `NetAcad Solver v${WALKER_VERSION}: bank jawaban kosong — kuis tidak bisa dijawab, ` +
+      `halaman diserahkan setelah ${Math.round(quizBudgetMs / 1000)}s`,
+      bankInfo
+    );
+  }
+
   let cyuResult = { handled: 0, completed: 0, blocked: 0 };
   try {
     const cyuSolver = await loadCyuSolver();
@@ -839,7 +1056,7 @@ async function completeModuleQuizzes(pageView, token) {
       cyuResult = await cyuSolver.solveCheckYourUnderstandings({
         root: pageView,
         ctx: {
-          isAbort: () => shouldAbort(token),
+          isAbort: () => shouldAbort(token) || quizExpired(),
           wait: (ms) => abortableSleep(ms, token),
           log: (msg, data) => console.log(`NetAcad Solver v${WALKER_VERSION}: ${msg}`, data ?? '')
         }
@@ -1121,6 +1338,24 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     .then((mod) => mod?.resetModuleFileHistory?.())
     .catch?.(() => { });
 
+  /* Heartbeat ke shell: shell hanya memutus walk bila TIDAK ada kabar. Worker
+     yang masih bekerja (kuis panjang, video, scroll) dulu diputus setelah
+     timeout tetap dan terlihat "stuck" di halaman kuis. */
+  let heartbeat = null;
+  if (walkId && browser?.runtime?.id) {
+    const beat = () => {
+      try {
+        browser.runtime.sendMessage({
+          type: 'PAGE_WALK_PROGRESS',
+          action: 'PAGE_WALK_PROGRESS',
+          walkId
+        }).catch?.(() => { });
+      } catch (e) { }
+    };
+    beat();
+    heartbeat = setInterval(beat, 5000);
+  }
+
   try {
     const pageView = await waitForPageReady(token);
     console.log(
@@ -1146,6 +1381,7 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     // Step A2: Tap the Lab / Activity launch control immediately. A lab never
     // completes until its launch control was activated, and waiting until the
     // end of the walk meant a shell timeout could skip it entirely.
+    await completePacketTracers(contentRoot, token);
     const earlyFiles = await openModuleFiles(contentRoot, token);
     if (earlyFiles > 0) {
       console.log(`NetAcad Solver v${WALKER_VERSION}: lab modules tapped early`, earlyFiles);
@@ -1193,8 +1429,9 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
 
     // Step F: Tap the material lab / activity launch controls. NetAcad marks a
     // Lab or Activity item as viewed only after its control was activated, so
-    // a lab module could never reach 100% without this. The tap stays on this
-    // page: nothing is downloaded and no new tab is opened.
+    // a lab module could never reach 100% without this. Untuk Packet Tracer,
+    // kedua tombol (buka + unduh) diaktifkan lalu tab barunya ditutup otomatis.
+    await completePacketTracers(contentRoot, token);
     const openedFiles = await openModuleFiles(contentRoot, token);
 
     if (shouldAbort(token)) {
@@ -1223,12 +1460,19 @@ export async function walkCurrentPage({ walkId, isMaterialModule = true } = {}) 
     sendDone(res);
     return res;
   } finally {
+    if (heartbeat) clearInterval(heartbeat);
+    const wasAborted = abortRequested || token !== activeWalkToken;
     if (token === activeWalkToken) {
       isPageWalking = false;
     }
-    // Keep answering open assessments for a few minutes after the walk: an
-    // assessment player can mount long after Start was clicked.
-    armCyuWatchdog().catch?.(() => { });
+    /* Keep answering open assessments for a few minutes after the walk: an
+       assessment player can mount long after Start was clicked.
+       TAPI jangan pernah mem-arm lagi kalau walk ini dihentikan user: dulu
+       `finally` selalu menyalakan watchdog, jadi setelah Hentikan kuis tetap
+       dijawab tiap 3 detik — tombol stop seolah tidak berfungsi. */
+    if (!wasAborted) {
+      armCyuWatchdog().catch?.(() => { });
+    }
   }
 }
 

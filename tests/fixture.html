@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Answer Bank — fixture</title>
+  <style>
+    body { font: 14px/1.6 ui-sans-serif, system-ui, sans-serif; background:#0b1220; color:#e2e8f0; padding:24px; }
+    h1 { font-size:18px; }
+    .q { background:#111c31; border:1px solid #1e2f4d; border-radius:10px; padding:14px 16px; margin:14px 0; }
+    .ok { color:#22c55e; } .bad { color:#ef4444; }
+    pre { background:#0f172a; padding:12px; border-radius:8px; overflow:auto; }
+    label { display:block; padding:2px 0; }
+  </style>
+</head>
+<body>
+  <h1>Answer Bank — uji DOM (di luar NetAcad)</h1>
+  <p>Butuh server lokal karena memakai ES Module:</p>
+  <pre>python -m http.server 8080
+# lalu buka http://localhost:8080/tests/fixture.html</pre>
+
+  <div id="quiz"></div>
+  <h3>Hasil</h3>
+  <pre id="log">menjalankan…</pre>
+
+  <script type="module">
+    import '../content/click-guard.js';
+    import '../content/answer-bank.js';
+
+    const log = [];
+    const out = document.getElementById('log');
+    const quiz = document.getElementById('quiz');
+
+    const show = () => { out.textContent = log.join('\n'); };
+    const check = (name, cond) => log.push(`${cond ? 'PASS' : 'FAIL'}  ${name}`);
+
+    /* ── Q1: MCQ dengan id stabil dari player (<id>-<i>-input) ── */
+    const q1 = document.createElement('mcq-view');
+    q1.className = 'q1';
+    q1.innerHTML = `<p>Q1 — Which protocol is connection oriented?</p>
+      <label><input type="radio" name="q1" id="q1-0-input"> UDP</label>
+      <label><input type="radio" name="q1" id="q1-1-input"> ICMP</label>
+      <label><input type="radio" name="q1" id="q1-2-input"> TCP</label>`;
+    quiz.appendChild(q1);
+
+    /* ── Q2: MCQ tanpa class _id, urutan DOM DIBALIK dari urutan JSON ── */
+    const q2 = document.createElement('mcq-view');
+    q2.className = 'unknown-host';
+    q2.innerHTML = `<p>Q2 — Select the private IPv4 address.</p>
+      <label><input type="radio" name="q2"> 8.8.8.8</label>
+      <label><input type="radio" name="q2"> 192.168.1.10</label>
+      <label><input type="radio" name="q2"> 172.15.0.1</label>`;
+    quiz.appendChild(q2);
+
+    const fakeJson = [
+      {
+        _id: 'q1',
+        body: 'Q1 — Which protocol is connection oriented?',
+        _items: [
+          { text: 'UDP' },
+          { text: 'ICMP' },
+          { text: 'TCP', _shouldBeSelected: true }
+        ]
+      },
+      {
+        _id: 'q2notinDOM',
+        body: 'Q2 — Select the private IPv4 address.',
+        _items: [
+          { text: '192.168.1.10', _shouldBeSelected: true },  // urutan JSON ≠ urutan DOM
+          { text: '8.8.8.8' },
+          { text: '172.15.0.1' }
+        ]
+      }
+    ];
+
+    const n = NACBank.ingest(fakeJson, 'fixture://components.json');
+    check(`ingest menambah komponen (${n})`, n === 2);
+
+    await NACBank.solveVisible();
+
+    const q1checked = document.querySelector('#q1-2-input')?.checked;
+    check('Q1 terjawab lewat id player (TCP)', q1checked === true);
+
+    const q2inputs = [...document.querySelectorAll('input[name="q2"]')];
+    const q2checked = q2inputs.find((i) => i.checked)?.parentElement?.textContent?.includes('192.168.1.10');
+    check('Q2 terjawab lewat pencocokan teks (urutan acak)', q2checked === true);
+
+    const stats = NACBank.stats();
+    check(`statistik bank: ${stats.bank} entri`, stats.bank === 2);
+
+    /* ── Regresi "course force close": tombol Close/Next di luar panel feedback
+       TIDAK boleh pernah diklik oleh autoCycle. ── */
+    let closeClicked = false;
+    let nextClicked = false;
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', () => { closeClicked = true; });
+    const nextBtn = document.createElement('button');
+    nextBtn.textContent = 'Next';
+    nextBtn.addEventListener('click', () => { nextClicked = true; });
+    quiz.append(closeBtn, nextBtn);
+
+    await NACBank.autoCycle();
+    check('tombol "Close" tidak pernah diklik', closeClicked === false);
+    check('tombol "Next" di luar panel feedback tidak diklik', nextClicked === false);
+
+    /* ── ClickGuard: pertahanan lapis terakhir (berlaku untuk SEMUA modul) ──
+       Meniru toolbar player NetAcad: tombol Close di luar area notifikasi. */
+    const toolbar = document.createElement('div');
+    toolbar.className = 'player-toolbar';
+    const playerClose = document.createElement('button');
+    playerClose.className = 'btn btn--ghost';
+    playerClose.textContent = 'Close';
+    toolbar.appendChild(playerClose);
+    document.body.appendChild(toolbar);
+
+    let playerClosed = false;
+    playerClose.addEventListener('click', () => { playerClosed = true; });
+    playerClose.click();
+    check('ClickGuard memblokir "Close" di toolbar player', playerClosed === false);
+
+    /* "Exit course" juga harus diblokir, walau dipanggil lewat dispatchEvent. */
+    const exitBtn = document.createElement('a');
+    exitBtn.className = 'btn';
+    exitBtn.textContent = 'Exit course';
+    document.body.appendChild(exitBtn);
+    let exited = false;
+    exitBtn.addEventListener('click', () => { exited = true; });
+    exitBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    check('ClickGuard memblokir "Exit course" via dispatchEvent', exited === false);
+
+    /* Tapi tombol tutup DI DALAM notifikasi harus tetap jalan (walker butuh ini). */
+    const notify = document.createElement('notify-view');
+    notify.className = 'notify';
+    const notifyClose = document.createElement('button');
+    notifyClose.className = 'notify__btn';
+    notifyClose.textContent = 'Close';
+    notify.appendChild(notifyClose);
+    document.body.appendChild(notify);
+
+    let notifyClosed = false;
+    notifyClose.addEventListener('click', () => { notifyClosed = true; });
+    notifyClose.click();
+    check('ClickGuard mengizinkan "Close" di dalam notifikasi', notifyClosed === true);
+
+    /* Opsi jawaban bertekst "Close ..." tidak boleh ikut diblokir. */
+    let optionClicked = false;
+    const optBtn = document.createElement('button');
+    optBtn.className = 'mcq__item';
+    optBtn.textContent = 'Close the connection after the transfer';
+    quiz.appendChild(optBtn);
+    optBtn.addEventListener('click', () => { optionClicked = true; });
+    optBtn.click();
+    check('ClickGuard tidak memblokir opsi jawaban berawalan "Close"', optionClicked === true);
+
+    /* ── Anti skor 25: id player mengikuti urutan SETELAH diacak ──
+       DOM: [Source MAC, TTL, Port number]; JSON: [TTL(benar), Source MAC, Port].
+       Jalur lama (id-first) mengklik opsi pertama → jawaban salah. */
+    const q4 = document.createElement('mcq-view');
+    q4.className = 'q4';
+    q4.innerHTML = `<p>Q4 — Which IPv4 header field prevents loops?</p>
+      <label><input type="radio" name="q4" id="q4-0-input"> Source MAC</label>
+      <label><input type="radio" name="q4" id="q4-1-input"> TTL</label>
+      <label><input type="radio" name="q4" id="q4-2-input"> Port number</label>`;
+    quiz.appendChild(q4);
+
+    NACBank.ingest([{
+        _id: 'q4',
+        body: 'Q4 — Which IPv4 header field prevents loops?',
+        _items: [
+            { text: 'TTL', _shouldBeSelected: true },   // urutan JSON ≠ urutan DOM
+            { text: 'Source MAC' },
+            { text: 'Port number' }
+        ]
+    }], 'fixture://q4.json');
+
+    await NACBank.solveVisible();
+    check('Q4 terjawab lewat TEKS walau id mengikuti urutan acak',
+        document.querySelector('#q4-1-input')?.checked === true &&
+        document.querySelector('#q4-0-input')?.checked === false);
+
+    /* ── Player baru membungkus komponen: { data: { components: [...] } } ── */
+    const wrappedCount = NACBank.ingest({
+        data: {
+            components: [{
+                _id: 'q5',
+                body: 'Q5 — Which address is link-local IPv6?',
+                _items: [{ text: 'FE80::1', _shouldBeSelected: true }, { text: '2001:db8::1' }]
+            }]
+        }
+    }, 'fixture://page.json');
+    check(`ingest menerima bentuk terbungkus (dapat ${wrappedCount} komponen)`, wrappedCount === 1);
+
+    /* ── Yes/No: dua soal di satu halaman, keduanya harus dijawab ──
+       Dulu `solveYesNo` memakai `document.querySelector` global, jadi hanya
+       soal pertama yang diklik dan soal kedua tetap kosong → Submit tertahan. */
+    const yesNo = document.createElement('true-false-view');
+    yesNo.className = 'q6';
+    yesNo.innerHTML = `<p>Q6 — Does the TTL field prevent routing loops?</p>
+      <img class="img_question" alt="Statement Q6: TTL prevents loops" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+      <button class="user_selects_yes">Yes</button>
+      <button class="user_selects_no">No</button>`;
+    quiz.appendChild(yesNo);
+    yesNo.querySelector('.user_selects_yes')
+        .addEventListener('click', (e) => { e.currentTarget.dataset.clicked = '1'; });
+
+    const yesNo2 = document.createElement('true-false-view');
+    yesNo2.className = 'q7';
+    yesNo2.innerHTML = `<p>Q7 — Is 169.254.0.1 a routable public address?</p>
+      <img class="img_question" alt="Statement Q7: 169.254 is public" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+      <label><input type="radio" name="q7" value="yes"> Yes</label>
+      <label><input type="radio" name="q7" value="no"> No</label>`;
+    quiz.appendChild(yesNo2);
+
+    NACBank.ingest([
+        {
+            _id: 'q6img',          // class `_id` TIDAK ada di DOM → host dicari lewat alt
+            body: 'Q6 — Does the TTL field prevent routing loops?',
+            _items: [{
+                _graphic: { alt: 'Statement Q6: TTL prevents loops', src: 'q6.png' },
+                _shouldBeSelected: true
+            }]
+        },
+        {
+            _id: 'q7img',
+            body: 'Q7 — Is 169.254.0.1 a routable public address?',
+            _items: [{
+                _graphic: { alt: 'Statement Q7: 169.254 is public', src: 'q7.png' },
+                _shouldBeSelected: false      // jawaban benar: No
+            }]
+        }
+    ], 'fixture://yesno.json');
+
+    await NACBank.solveVisible();
+    check('Q6 yes/no: tombol "Yes" diklik',
+        yesNo.querySelector('.user_selects_yes')?.dataset.clicked === '1');
+    check('Q6 ditandai data-nac-selected (dibaca cyu-solver agar tidak diklik ulang)',
+        yesNo.querySelector('.user_selects_yes')?.getAttribute('data-nac-selected') === '1');
+    check('Q7 yes/no: opsi "No" dipilih (bukan Yes)',
+        yesNo2.querySelector('input[name="q7"][value="no"]')?.checked === true &&
+        yesNo2.querySelector('input[name="q7"][value="yes"]')?.checked === false);
+
+    /* ── "Centang Yes" berupa checkbox biasa (tanpa class `_id`) lalu Submit ── */
+    const yesBox = document.createElement('question-view');
+    yesBox.className = 'q8';
+    yesBox.innerHTML = `<p>Q8 — Centang Yes setelah semua soal dijawab, lalu Submit.</p>
+      <label><input type="checkbox" name="q8" id="q8-yes"> Yes</label>
+      <label><input type="checkbox" name="q8" id="q8-no"> No</label>`;
+    quiz.appendChild(yesBox);
+
+    NACBank.ingest([{
+        _id: 'q8box',
+        body: 'Q8 — Centang Yes setelah semua soal dijawab, lalu Submit.',
+        _items: [{ text: 'Yes', _shouldBeSelected: true }, { text: 'No' }]
+    }], 'fixture://q8.json');
+
+    let submitClicks = 0;
+    const submitBtn = document.createElement('button');
+    submitBtn.textContent = 'Submit';
+    submitBtn.addEventListener('click', () => { submitClicks++; });
+    document.body.appendChild(submitBtn);
+
+    await NACBank.autoCycle();
+    check('checkbox "Yes" dicentang', document.querySelector('#q8-yes')?.checked === true);
+    check('Submit diklik SETELAH semua soal terjawab', submitClicks === 1);
+
+    /* Submit tidak boleh diklik dua kali untuk kuis yang sama. */
+    await new Promise((r) => setTimeout(r, 2000));   // lewati cooldown klik
+    await NACBank.autoCycle();
+    check('Submit tidak diklik ganda (dapat ' + submitClicks + ')', submitClicks === 1);
+    submitBtn.remove();
+
+    /* ── Anti skor 25: Submit tidak boleh diklik selama masih ada soal kosong ── */
+    check(`semua soal terjawab → pending = 0 (dapat ${NACBank.pending()})`, NACBank.pending() === 0);
+
+    const emptyQ = document.createElement('mcq-view');
+    emptyQ.innerHTML = `<p>Q3 — Which cable supports 10 Gbps?</p>
+      <label><input type="radio" name="q3"> Cat5e</label>
+      <label><input type="radio" name="q3"> Cat6a</label>`;
+    quiz.appendChild(emptyQ);
+    check(`ada 1 soal kosong → pending = 1 (dapat ${NACBank.pending()})`, NACBank.pending() === 1);
+
+    show();
+    window.__FIXTURE_DONE__ = !log.some((l) => l.startsWith('FAIL'));
+  </script>
+</body>
+</html>
